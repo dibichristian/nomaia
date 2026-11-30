@@ -260,6 +260,22 @@ CREATE TABLE IF NOT EXISTS mail_seen (
     seen_at    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+-- Fil de discussion Outlook (services/mail_reader.py) : reponses, transferts
+-- et relances d'un meme sujet. Les captures du fil portent sa cle
+-- (capture.thread_key) : le triage voit ce que le fil a deja produit et met
+-- a jour au lieu de recreer. Cle = objet normalise, sinon conversation Outlook.
+CREATE TABLE IF NOT EXISTS mail_thread (
+    thread_key          TEXT    PRIMARY KEY,
+    conversation_id     TEXT,
+    subject             TEXT    NOT NULL DEFAULT '',
+    received_count      INTEGER NOT NULL DEFAULT 0,
+    followup_count      INTEGER NOT NULL DEFAULT 0,
+    last_received_at    TEXT,
+    last_from           TEXT,
+    last_owner_reply_at TEXT,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS setting (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -403,6 +419,7 @@ CREATE INDEX IF NOT EXISTS idx_waiting_status  ON waiting(status, person_id);
 CREATE INDEX IF NOT EXISTS idx_review_period   ON review(period_start);
 CREATE INDEX IF NOT EXISTS idx_usage_date      ON usage(created_at);
 CREATE INDEX IF NOT EXISTS idx_phase_project   ON project_phase(project_id, sequence);
+CREATE INDEX IF NOT EXISTS idx_mail_thread_conv ON mail_thread(conversation_id);
 """
 
 # Colonnes ajoutees apres la mise en service : appliquees par _migrate().
@@ -515,6 +532,12 @@ MIGRATIONS = (
     # les jours notes avant : seul le total est alors connu.
     ("plan_day", "planned_pro_min", "INTEGER"),
     ("plan_day", "planned_perso_min", "INTEGER"),
+    # Mail Outlook : fil de discussion (mail_thread.thread_key) et nature du
+    # mail ('request', 'minutes', 'note', 'info') ; NULL pour les autres sources.
+    ("capture", "thread_key", "TEXT"),
+    ("capture", "mail_kind", "TEXT"),
+    # Capture dont une attente est issue : un fil de mails retrouve ses attentes.
+    ("waiting", "capture_id", "INTEGER REFERENCES capture(id) ON DELETE SET NULL"),
 )
 
 # Reprise des donnees au moment ou la colonne space apparait (une seule fois :
@@ -591,6 +614,7 @@ def _migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_task_phase ON task(phase_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_task_space ON task(space, status)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_capture_space ON capture(space, status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_capture_thread ON capture(thread_key)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_event_space ON event(space, starts_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_person_space ON person(space)")
     # Unicite de l'import Odoo : une tache Odoo n'existe qu'une fois ici.

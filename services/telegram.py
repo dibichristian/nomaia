@@ -888,7 +888,7 @@ class TelegramBridge:
             self.send(chat_id, f"{len(lines)} tache(s) creee(s) :\n" + "\n".join(lines))
             return
 
-        lines = [f"P{task['priority']} · {task['title']}" for task in payload.get("tasks", [])]
+        lines = triage.proposal_lines(payload)
         body = "\n".join(lines) if lines else "Aucune action identifiee."
         if capture.get("source") == "email":
             consigne = "Mail : rien n'est cree sans toi."

@@ -15,12 +15,15 @@ VALID_STATUS = ("new", "processing", "waiting", "done", "failed")
 MAX_ATTEMPTS = 4
 
 
-def create_capture(raw_text=None, image_path=None, source="web", space=None):
+def create_capture(raw_text=None, image_path=None, source="web", space=None,
+                   thread_key=None, mail_kind=None):
     """Enregistre une entree brute a traiter. Retourne la capture creee.
 
     :param space: espace impose (mail Outlook : 'pro') ; sinon celui du
         perimetre ou du selecteur (models/space.for_new). Le tri la deplace si
         ses taches tombent dans un projet de l'autre espace.
+    :param thread_key: fil de discussion du mail (models/mail_thread.py)
+    :param mail_kind: nature du mail : 'request', 'minutes', 'note' ou 'info'
     """
     text = (raw_text or "").strip() or None
     if not text and not image_path:
@@ -30,8 +33,9 @@ def create_capture(raw_text=None, image_path=None, source="web", space=None):
 
     db = get_db()
     cursor = db.execute(
-        "INSERT INTO capture (raw_text, image_path, source, space) VALUES (?, ?, ?, ?)",
-        (text, image_path, source, space_model.for_new(space)),
+        "INSERT INTO capture (raw_text, image_path, source, space, thread_key, mail_kind)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (text, image_path, source, space_model.for_new(space), thread_key, mail_kind),
     )
     db.commit()
     return get_capture(cursor.lastrowid)
@@ -277,6 +281,20 @@ def count_pending_proposals(space=None):
         " WHERE p.status = 'pending'" + filtre,
         valeurs,
     ).fetchone()[0]
+
+
+def claim_proposal(proposal_id):
+    """Passe une proposition en attente a 'applied' ; False si elle ne l'etait plus.
+
+    Mise a jour conditionnelle : de deux validations simultanees, une seule
+    obtient la proposition.
+    """
+    db = get_db()
+    curseur = db.execute(
+        "UPDATE proposal SET status = 'applied' WHERE id = ? AND status = 'pending'", (proposal_id,)
+    )
+    db.commit()
+    return curseur.rowcount == 1
 
 
 def set_proposal_status(proposal_id, status):
