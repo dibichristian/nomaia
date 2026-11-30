@@ -103,6 +103,19 @@ def log_work(task_id):
     return jsonify(agent.log_work(task_id, data.get("minutes"), data.get("summary")))
 
 
+@api_agent_bp.post("/tasks/<int:task_id>/turn")
+def log_turn(task_id):
+    """Temps d'un tour de session, envoye par le hook de fin de tour (integrations/claude_time_hook.py)."""
+    data = _payload()
+    return jsonify(agent.log_turn(task_id, data.get("work_s"), data.get("gap_s"), data.get("carry_s")))
+
+
+@api_agent_bp.get("/time-mode")
+def time_mode():
+    """Le temps des sessions est-il compte par le hook ? (consignes du serveur MCP)"""
+    return jsonify(agent.time_mode())
+
+
 @api_agent_bp.get("/search")
 def search():
     """Recherche plein texte (taches, projets, journal, contacts, evenements, comptes rendus, notes).

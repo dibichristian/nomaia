@@ -611,7 +611,15 @@
                retire-le d'abord : <code id="ag-remove"></code></p>
           </div>
 
+          <label for="cf-claude-gap">Écart compté entre deux messages (minutes)</label>
+          <input type="number" id="cf-claude-gap" min="1" max="240">
+          <p class="config-help">Avec le hook de fin de tour (<code>integrations/claude_time_hook.py</code>),
+             le temps de chaque échange est compté tout seul sur la tâche en cours, ainsi que le
+             temps passé entre deux messages (test, build) s'il reste sous ce seuil. Au-delà, c'est
+             une pause : seules les 5 premières minutes comptent.</p>
+
           <div class="config-actions">
+            <button type="button" class="btn-ghost" data-save="claude_time">Enregistrer le seuil</button>
             <button type="button" class="btn-ghost" id="ag-copy" hidden>Copier la commande</button>
             <button type="button" class="btn-primary" id="ag-generate">Générer une clé</button>
           </div>

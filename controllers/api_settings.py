@@ -57,6 +57,7 @@ EDITABLE = {
     "drift_alert_days": {"type": "number", "min": 1, "max": 60},
     "event_reminder_enabled": {"type": "choice", "choices": ("0", "1")},
     "event_reminder_min": {"type": "number", "min": 1, "max": 120},
+    "claude_gap_max_min": {"type": "number", "min": 1, "max": 240},
     "estimate_calibration": {"type": "choice", "choices": ("0", "1")},
     "telegram_pinned_digest": {"type": "choice", "choices": ("0", "1")},
     "auto_create_project": {"type": "choice", "choices": ("0", "1")},

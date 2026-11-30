@@ -196,6 +196,14 @@ DEFAULTS = {
     # Rappel avant chaque reunion de l'agenda, sur Telegram et en bulle.
     "event_reminder_enabled": "1",
     "event_reminder_min": "10",
+    # Temps des sessions Claude declare par le hook de fin de tour
+    # (integrations/claude_time_hook.py) : l'ecart entre deux messages compte
+    # s'il reste sous ce seuil (test, build entre deux echanges) ; au-dela,
+    # c'est une pause et seules les premieres minutes comptent.
+    "claude_gap_max_min": "30",
+    # Dernier tour recu du hook, par espace de cle (claude_turn_last_at_pro,
+    # claude_turn_last_at_perso) : il passe les sessions de cet espace en
+    # temps automatique (services/agent.py, time_mode). Pas de defaut ici.
     # Debut de la derniere occurrence deja annoncee : evite de renvoyer un
     # rappel apres un redemarrage.
     "event_reminder_watermark": "",

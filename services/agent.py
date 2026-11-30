@@ -10,11 +10,11 @@ Ce module ne connait ni HTTP ni MCP : il valide et ecrit. Le controleur
 """
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from flask import g, has_app_context
 
-from models import get_db, journal, knowledge
+from models import get_db, journal, knowledge, setting
 from models import minutes as minutes_model
 from models import person as person_model
 from models import phase as phase_model
@@ -43,6 +43,15 @@ MAX_WORK_MIN = 600
 # estimation de l'effort humain gonflait le bilan (x2 a x7 constates).
 ELAPSED_MARGIN_RATIO = 1.2
 ELAPSED_MARGIN_MIN = 15
+
+# Tour de session declare par le hook de fin de tour : au-dela du seuil
+# claude_gap_max_min, un ecart entre deux messages est une pause dont seules
+# ces premieres secondes comptent (lecture de la reponse).
+PAUSE_CREDIT_S = 300
+
+# Sans tour recu depuis ce delai, le hook est tenu pour absent : les sessions
+# repassent a la declaration manuelle (nomaia_log_work).
+TIME_HOOK_STALE_DAYS = 14
 
 VALID_STATUS_FILTERS = ("todo", "done", "all")
 
@@ -464,6 +473,58 @@ def log_work(task_id, minutes, summary):
     if avertissement:
         resultat["warning"] = avertissement
     return resultat
+
+
+def log_turn(task_id, work_s, gap_s=0, carry_s=0):
+    """Temps d'un tour de session Claude, mesure par le hook de fin de tour.
+
+    Le tour compte en entier (travail de la session). L'ecart depuis le tour
+    precedent (test ou build fait par l'utilisateur entre deux messages)
+    compte s'il reste sous le seuil claude_gap_max_min ; au-dela, c'est une
+    pause dont seules PAUSE_CREDIT_S secondes comptent. Les secondes qui ne
+    font pas une minute pleine sont rendues au hook (carry_s), qui les
+    renvoie au tour suivant.
+
+    :param task_id: tache active de la session
+    :param work_s: duree du tour, en secondes
+    :param gap_s: ecart depuis la fin du tour precedent, en secondes
+    :param carry_s: reliquat de secondes du tour precedent
+    :return: {minutes (enregistrees), carry_s, task}
+    """
+    task = _task_or_error(task_id)
+    try:
+        travail, ecart, reliquat = (max(0, int(float(value or 0))) for value in (work_s, gap_s, carry_s))
+    except (TypeError, ValueError, OverflowError):
+        raise AgentError("work_s, gap_s et carry_s attendus : des nombres de secondes.")
+    seuil_s = setting.get_float("claude_gap_max_min") * 60
+    credit_ecart = ecart if ecart <= seuil_s else min(ecart, PAUSE_CREDIT_S)
+    total = min(travail + credit_ecart + reliquat, MAX_WORK_MIN * 60)
+    minutes, reste = divmod(total, 60)
+    if minutes:
+        session_model.record(task["id"], minutes, source=SOURCE)
+    setting.set_value(_turn_key(), datetime.now().replace(microsecond=0).isoformat(sep=" "))
+    return {"minutes": minutes, "carry_s": reste, "task": _brief(task_model.get_task(task["id"]))}
+
+
+def _turn_key():
+    """Reglage du dernier tour recu, propre a l'espace de la cle : un profil
+    equipe du hook ne doit pas passer en temps automatique un profil qui ne
+    l'est pas."""
+    return "claude_turn_last_at_" + (_space() or "all")
+
+
+def time_mode(now=None):
+    """Mode de declaration du temps des sessions Claude de l'espace de la cle.
+
+    :return: {"auto": True} si le hook de fin de tour a declare un tour
+        recemment (le temps est alors compte sans la session), sinon False
+    """
+    dernier = setting.get(_turn_key())
+    try:
+        depuis = datetime.strptime(str(dernier)[:19], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return {"auto": False}
+    return {"auto": (now or datetime.now()) - depuis <= timedelta(days=TIME_HOOK_STALE_DAYS)}
 
 
 def _elapsed_warning(task, minutes, now=None):

@@ -185,6 +185,7 @@ function fillForm() {
   set("cf-drift", s.drift_alert_days);
   set("cf-ev-reminder", s.event_reminder_enabled);
   set("cf-ev-delay", s.event_reminder_min);
+  set("cf-claude-gap", s.claude_gap_max_min);
   set("cf-extract", s.extract_people);
   set("cf-nudge-after", s.nudge_after_days);
   set("cf-nudge-quiet", s.nudge_quiet_days);
@@ -801,6 +802,9 @@ const GROUPS = {
     extract_people: document.getElementById("cf-extract").value,
     nudge_after_days: document.getElementById("cf-nudge-after").value,
     nudge_quiet_days: document.getElementById("cf-nudge-quiet").value,
+  }),
+  claude_time: () => ({
+    claude_gap_max_min: document.getElementById("cf-claude-gap").value,
   }),
   rappel: () => ({
     event_reminder_enabled: document.getElementById("cf-ev-reminder").value,
