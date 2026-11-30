@@ -542,6 +542,7 @@ def _waiting_dict(row, today=None):
         "status": row["status"],
         "task_id": row["task_id"],
         "task_title": row["task_title"] if "task_title" in cles else None,
+        "capture_id": row["capture_id"] if "capture_id" in cles else None,
         "days_open": max(0, jours),
         "overdue": bool(row["due"] and row["due"] < today.isoformat()),
     }
@@ -639,9 +640,10 @@ def create_waiting(data):
         espace = contact["space"]
     else:
         espace = space_model.for_new(data.get("space"))
+    capture = data.get("capture_id")
     curseur = db.execute(
-        "INSERT INTO waiting (person_id, task_id, subject, since, due, space)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO waiting (person_id, task_id, subject, since, due, space, capture_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             person_id,
             tache,
@@ -649,6 +651,7 @@ def create_waiting(data):
             depuis.isoformat(),
             echeance.isoformat() if echeance else None,
             espace,
+            int(capture) if capture else None,
         ),
     )
     db.commit()

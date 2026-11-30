@@ -271,6 +271,54 @@ function proposedTaskRow(task) {
   );
 }
 
+const MINUTES_ITEM_LABELS = { decision: "Décision", action: "Action", request: "Demande client" };
+
+function proposedUpdateRow(update) {
+  const meta = ["tâche #" + update.task_id];
+  if (update.priority) meta.push("passe en P" + update.priority);
+  if (update.deadline) meta.push("échéance " + formatDeadline(update.deadline));
+  return (
+    '<div class="proposed">' +
+      '<span class="proposed-title">' + escapeHtml(update.task_title || "Tâche #" + update.task_id) + "</span>" +
+      '<span class="proposed-meta">' + meta.join(" · ") + "</span>" +
+      '<span class="proposed-desc">' + escapeHtml(update.note) + "</span>" +
+    "</div>"
+  );
+}
+
+function proposedMinutesBlock(minutes) {
+  const items = (minutes.items || [])
+    .map((item) =>
+      '<div class="proposed">' +
+        '<span class="proposed-title">' + escapeHtml(item.text) + "</span>" +
+        '<span class="proposed-meta">' + [
+          MINUTES_ITEM_LABELS[item.type] || item.type,
+          item.owner ? escapeHtml(item.owner) : "",
+          item.due ? "échéance " + formatDeadline(item.due) : "",
+        ].filter(Boolean).join(" · ") + "</span>" +
+      "</div>"
+    )
+    .join("");
+  const meta = [minutes.held_on ? formatDeadline(minutes.held_on) : "", minutes.project_hint ? escapeHtml(minutes.project_hint) : ""]
+    .filter(Boolean).join(" · ");
+  return (
+    "<h3>Compte rendu proposé</h3>" +
+    '<div class="proposed">' +
+      '<span class="proposed-title">' + escapeHtml(minutes.title) + "</span>" +
+      (meta ? '<span class="proposed-meta">' + meta + "</span>" : "") +
+      (minutes.attendees ? '<span class="proposed-desc">Participants : ' + escapeHtml(minutes.attendees) + "</span>" : "") +
+    "</div>" +
+    items
+  );
+}
+
+function proposalHasContent(payload) {
+  return Boolean(
+    (payload.tasks || []).length || (payload.updates || []).length ||
+    (payload.resolve_waiting || []).length || payload.minutes || payload.note
+  );
+}
+
 function renderThread(thread) {
   const capture = thread.capture;
   const proposal = thread.proposal;
@@ -325,14 +373,34 @@ function renderThread(thread) {
       "</div>";
   }
 
-  if (proposal && proposal.status === "pending" && (payload.tasks || []).length) {
+  if (proposal && proposal.status === "pending" && proposalHasContent(payload)) {
+    const tasks = payload.tasks || [];
+    const updates = payload.updates || [];
+    const closed = payload.resolve_waiting || [];
+    const onlyTasks = !updates.length && !closed.length && !payload.minutes && !payload.note;
     html += '<div class="proposal-box">' +
-      '<h3>Tâches proposées</h3>' +
-      payload.tasks.map(proposedTaskRow).join("") +
+      (tasks.length ? "<h3>Tâches proposées</h3>" + tasks.map(proposedTaskRow).join("") : "") +
+      (updates.length ? "<h3>Mises à jour (même fil de mails)</h3>" + updates.map(proposedUpdateRow).join("") : "") +
+      (closed.length
+        ? "<h3>Attentes à clore (reçues)</h3>" +
+          (payload.resolved_details || closed.map((id) => ({ id: id })))
+            .map((item) =>
+              '<div class="proposed"><span class="proposed-title">' +
+                escapeHtml(item.subject || "Attente #" + item.id) + "</span>" +
+                (item.person ? '<span class="proposed-meta">' + escapeHtml(item.person) + "</span>" : "") +
+              "</div>"
+            ).join("")
+        : "") +
+      (payload.minutes ? proposedMinutesBlock(payload.minutes) : "") +
+      (payload.note
+        ? "<h3>Note proposée</h3>" +
+          '<div class="proposed"><span class="proposed-title">' + escapeHtml(payload.note.title) + "</span>" +
+          '<span class="proposed-desc">' + escapeHtml(payload.note.content).replace(/\n/g, "<br>") + "</span></div>"
+        : "") +
       '<div class="proposal-actions">' +
         '<button type="button" class="btn-ghost" data-action="reject">Rejeter</button>' +
         '<button type="button" class="btn-primary" data-action="apply" data-proposal="' +
-          proposal.id + '">Créer ces tâches</button>' +
+          proposal.id + '">' + (onlyTasks ? "Créer ces tâches" : "Valider") + "</button>" +
       "</div>" +
     "</div>";
   }
