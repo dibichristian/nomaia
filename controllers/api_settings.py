@@ -7,7 +7,7 @@ from flask import Blueprint, current_app, jsonify, request
 import config
 from models import setting
 from models import usage as usage_model
-from services import holidays, llm, providers, transcribe
+from services import holidays, llm, planner, providers, transcribe
 
 api_settings_bp = Blueprint("api_settings", __name__, url_prefix="/api")
 
@@ -41,6 +41,7 @@ EDITABLE = {
     "work_end": {"type": "time"},
     "lunch_start": {"type": "time"},
     "lunch_end": {"type": "time"},
+    "work_breaks": {"type": "breaks"},
     "work_days": {"type": "weekdays"},
     "holiday_country": {"type": "choice", "choices": ("",) + tuple(holidays.COUNTRIES)},
     "calendar_sync_min": {"type": "number", "min": 5, "max": 240},
@@ -57,6 +58,7 @@ EDITABLE = {
     "drift_alert_days": {"type": "number", "min": 1, "max": 60},
     "event_reminder_enabled": {"type": "choice", "choices": ("0", "1")},
     "event_reminder_min": {"type": "number", "min": 1, "max": 120},
+    "claude_gap_max_min": {"type": "number", "min": 1, "max": 240},
     "estimate_calibration": {"type": "choice", "choices": ("0", "1")},
     "telegram_pinned_digest": {"type": "choice", "choices": ("0", "1")},
     "auto_create_project": {"type": "choice", "choices": ("0", "1")},
@@ -135,6 +137,14 @@ def _validate(key, value):
         except ValueError:
             raise SettingError(f"{key} attend une heure au format HH:MM.")
         return value
+
+    if regle["type"] == "breaks":
+        # Pauses courtes 'HH:MM-HH:MM, ...' : tout morceau illisible est refuse
+        # plutot qu'ignore, pour que la saisie corresponde a ce qui est compte.
+        try:
+            return planner.normalize_breaks(value)
+        except ValueError:
+            raise SettingError(f"{key} attend des plages HH:MM-HH:MM separees par des virgules.")
 
     if regle["type"] == "color":
         # Injectee dans une balise <style> : seul #rrggbb passe. La casse est

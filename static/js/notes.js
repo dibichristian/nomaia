@@ -198,7 +198,27 @@
 
   /* ---------- Lecture ---------- */
 
+  /* ---------- Lecture agrandie ---------- */
+
+  /* Bouton qui bascule la note ouverte en plein ecran (lecture ou edition). */
+  function focusButton() {
+    const on = layout.classList.contains("nt-focus");
+    return '<button type="button" class="btn-ghost nt-focus-btn" data-action="focus" aria-pressed="' + on + '"' +
+      ' title="' + (on ? "Revenir à la liste (Échap)" : "Lire en plein écran") + '">' +
+      (on ? "Réduire" : "Agrandir") + "</button>";
+  }
+
+  /* Agrandit ou reduit la note ouverte ; l'etat survit aux redessins de la note. */
+  function setFocus(on) {
+    layout.classList.toggle("nt-focus", on);
+    document.body.classList.toggle("nt-focus-open", on);
+    els.pane.querySelectorAll(".nt-focus-btn").forEach((button) => {
+      button.outerHTML = focusButton();
+    });
+  }
+
   function renderEmpty() {
+    setFocus(false);
     state.mode = "empty";
     state.current = null;
     els.pane.innerHTML =
@@ -225,6 +245,7 @@
           '<h2 class="nt-title">' + (note.pinned ? '<span class="nt-pin" title="Épinglée">' + PIN_ICON + "</span>" : "") +
             esc(note.title) + "</h2>" +
           '<div class="nt-actions">' +
+            focusButton() +
             '<button type="button" class="btn-ghost" data-action="edit">Modifier</button>' +
             '<button type="button" class="btn-ghost" data-action="pin" aria-pressed="' + Boolean(note.pinned) + '">' +
               (note.pinned ? "Désépingler" : "Épingler") + "</button>" +
@@ -336,6 +357,7 @@
         '<div class="nt-editor-head">' +
           '<input type="text" id="ne-title" class="nt-title-input" maxlength="200" placeholder="Titre de la note" aria-label="Titre" required>' +
           '<span class="nt-save-state" id="ne-state" role="status" aria-live="polite">' + (isNew ? "Nouvelle note" : "Enregistré") + "</span>" +
+          focusButton() +
         "</div>" +
         '<div class="nt-fields">' +
           field("ne-category", "Catégorie", '<select id="ne-category">' + categoryOptions(note.category) + "</select>") +
@@ -585,6 +607,7 @@
     if (name === "new") newNote();
     else if (name === "edit") startEdit(Object.assign({}, state.current));
     else if (name === "pin") togglePin();
+    else if (name === "focus") setFocus(!layout.classList.contains("nt-focus"));
     else if (name === "delete") deleteCurrent();
     else if (name === "close") closeEditor();
     else if (name === "back") layout.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -609,6 +632,12 @@
     if (!event.target.closest("#ne-form")) return;
     event.preventDefault();
     save(true);
+  });
+
+  // Echap quitte le plein ecran, sauf si une fenetre (confirmation) est ouverte.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !layout.classList.contains("nt-focus") || els.confirm.open) return;
+    setFocus(false);
   });
 
   document.getElementById("nt-new").addEventListener("click", () => newNote());

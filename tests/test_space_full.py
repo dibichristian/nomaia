@@ -249,38 +249,58 @@ class TriageTest(NomaiaTestCase):
 
 
 class PlanTest(NomaiaTestCase):
-    """Plan calcule sur les deux espaces, masque a l'affichage, horaires perso optionnels."""
+    """Un plan par espace, jamais fusionnes ; horaires perso optionnels."""
 
     def setUp(self):
         super().setUp()
         for cle, valeur in (("work_start", "08:00"), ("work_end", "12:00"), ("lunch_start", "12:00"),
                             ("lunch_end", "12:00"), ("plan_buffer_pct", "0"), ("plan_horizon_days", "3")):
             setting.set_value(cle, valeur)
-        self.perso = task_model.create_task({"title": "Courses", "estimate_min": 60, "space": "perso"})
+        self.perso = task_model.create_task(
+            {"title": "Courses", "estimate_min": 60, "space": "perso", "deadline": DAY.isoformat()})
         self.pro = task_model.create_task({"title": "Paie", "estimate_min": 60, "space": "pro"})
 
-    def test_plan_masque_l_autre_espace(self):
+    def test_plan_pro_sans_le_perso(self):
         setting.set_value("space_filter", "pro")
         plan = self.client().get("/api/plan").get_json()
-        titres = [slot["task"]["title"] for slot in plan["slots"]]
-        self.assertIn("Paie", titres)
-        self.assertIn("Occupé · Perso", titres)
-        self.assertNotIn("Courses", titres)
-        masque = next(slot for slot in plan["slots"] if slot.get("masked"))
-        self.assertIsNone(masque["task"]["id"])
+        self.assertEqual([slot["task"]["title"] for slot in plan["slots"]], ["Paie"])
+        self.assertEqual(plan["space"], "pro")
+        self.assertNotIn("perso", plan)
 
-    def test_plan_en_mode_tout_complet(self):
-        plan = self.client().get("/api/plan").get_json()
-        self.assertEqual({slot["task"]["title"] for slot in plan["slots"]}, {"Paie", "Courses"})
+    def test_plan_perso_seul(self):
+        setting.set_value("space_filter", "perso")
+        plan = self.client().get("/api/plan?date=" + (date.today() + timedelta(days=1)).isoformat()).get_json()
+        self.assertEqual(plan["space"], "perso")
+        self.assertNotIn("Paie", [slot["task"]["title"] for slot in plan["slots"]])
+
+    def test_plan_en_mode_tout_superpose_sans_fusionner(self):
+        plan = planner.build_plans(DAY)
+        self.assertEqual([slot["task"]["title"] for slot in plan["pro"]["slots"]], ["Paie"])
+        self.assertEqual([slot["task"]["title"] for slot in plan["perso"]["slots"]], ["Courses"])
+        reponse = self.client().get("/api/plan").get_json()
+        self.assertEqual(reponse["space"], "pro")
+        self.assertEqual(reponse["perso"]["space"], "perso")
+
+    def test_perso_retient_epinglees_et_dues_sans_marge(self):
+        setting.set_value("plan_buffer_pct", "50")
+        libre = task_model.create_task({"title": "Ranger", "estimate_min": 20, "space": "perso"})
+        plan = planner.build_plan(DAY, "perso")
+        self.assertEqual([slot["task"]["title"] for slot in plan["slots"]], ["Courses"])
+        self.assertEqual(plan["planned_min"], 60)  # estimation seule, pas de marge
+        self.assertIn(libre["id"], [tache["id"] for tache in plan["overflow"]])
+        task_model.pin_task(libre["id"], DAY.isoformat(), first=True)
+        plan = planner.build_plan(DAY, "perso")
+        self.assertEqual([slot["task"]["title"] for slot in plan["slots"]], ["Ranger", "Courses"])
+        self.assertEqual(plan["forecast_min"], 80)
 
     def test_horaires_perso(self):
         setting.set_value("perso_hours_enabled", "1")
         setting.set_value("perso_start", "19:00")
         setting.set_value("perso_end", "21:00")
-        plan = planner.build_plan(DAY)
-        par_titre = {slot["task"]["title"]: slot for slot in plan["slots"]}
-        self.assertGreaterEqual(par_titre["Courses"]["start"], "19:00")
-        self.assertLess(par_titre["Paie"]["start"], "12:00")
+        perso = planner.build_plan(DAY, "perso")
+        self.assertTrue(perso["timed"])
+        self.assertEqual((perso["slots"][0]["start"], perso["capacity_min"]), ("19:00", 120))
+        self.assertLess(planner.build_plan(DAY)["slots"][0]["start"], "12:00")
 
     def test_jour_passe_masque_aussi(self):
         hier = date.today() - timedelta(days=1)
@@ -290,8 +310,16 @@ class PlanTest(NomaiaTestCase):
         self.assertNotIn(self.perso["id"], [tache["id"] for tache in jour["done"]])
 
     def test_horaires_perso_coupes_par_defaut(self):
-        plan = planner.build_plan(DAY)
-        self.assertTrue(all(slot["start"] < "12:00" for slot in plan["slots"]))
+        perso = planner.build_plan(DAY, "perso")
+        self.assertFalse(perso["timed"])
+        self.assertIsNone(perso["capacity_min"])
+        self.assertIsNone(perso["slots"][0]["start"])
+
+    def test_reordonner_un_espace_garde_l_epinglage_de_l_autre(self):
+        jour = DAY.isoformat()
+        task_model.pin_task(self.perso["id"], jour, first=True)
+        task_model.pin_tasks(jour, [self.pro["id"]], "pro")
+        self.assertEqual(set(task_model.pinned_ids(jour)), {self.perso["id"], self.pro["id"]})
 
 
 class AgentTest(NomaiaTestCase):

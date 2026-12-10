@@ -1058,7 +1058,8 @@ class TelegramBridge:
         # Les rendez-vous du jour figurent en tete : PC eteint, c'est la seule
         # facon de savoir ce qui attend dans l'heure qui vient.
         rendez_vous = [
-            item for item in event_model.list_for_day(date.today()) if item["kind"] != "absence"
+            item for item in event_model.list_for_day(date.today())
+            if item["kind"] != "absence" and not item.get("state")
         ]
         agenda = []
         if rendez_vous:

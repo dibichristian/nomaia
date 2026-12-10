@@ -172,6 +172,7 @@ function fillForm() {
   set("cf-work-end", s.work_end);
   set("cf-lunch-start", s.lunch_start);
   set("cf-lunch-end", s.lunch_end);
+  set("cf-breaks", s.work_breaks);
   set("cf-perso-enabled", s.perso_hours_enabled);
   set("cf-perso-start", s.perso_start);
   set("cf-perso-end", s.perso_end);
@@ -185,6 +186,7 @@ function fillForm() {
   set("cf-drift", s.drift_alert_days);
   set("cf-ev-reminder", s.event_reminder_enabled);
   set("cf-ev-delay", s.event_reminder_min);
+  set("cf-claude-gap", s.claude_gap_max_min);
   set("cf-extract", s.extract_people);
   set("cf-nudge-after", s.nudge_after_days);
   set("cf-nudge-quiet", s.nudge_quiet_days);
@@ -779,6 +781,7 @@ const GROUPS = {
       work_end: document.getElementById("cf-work-end").value,
       lunch_start: document.getElementById("cf-lunch-start").value,
       lunch_end: document.getElementById("cf-lunch-end").value,
+      work_breaks: document.getElementById("cf-breaks").value,
       perso_hours_enabled: document.getElementById("cf-perso-enabled").value,
       perso_start: document.getElementById("cf-perso-start").value,
       perso_end: document.getElementById("cf-perso-end").value,
@@ -801,6 +804,9 @@ const GROUPS = {
     extract_people: document.getElementById("cf-extract").value,
     nudge_after_days: document.getElementById("cf-nudge-after").value,
     nudge_quiet_days: document.getElementById("cf-nudge-quiet").value,
+  }),
+  claude_time: () => ({
+    claude_gap_max_min: document.getElementById("cf-claude-gap").value,
   }),
   rappel: () => ({
     event_reminder_enabled: document.getElementById("cf-ev-reminder").value,
