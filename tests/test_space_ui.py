@@ -133,7 +133,7 @@ class SpaceFilterTest(NomaiaTestCase):
 
     # --- Plan du jour ----------------------------------------------------
 
-    def test_plan_du_jour_calcule_sur_tout_et_masque(self):
+    def test_plan_du_jour_pro_sans_tache_perso(self):
         setting.set_value("space_filter", "pro")
         donnees = self.client().get("/api/plan").get_json()
         espaces = {}
@@ -150,7 +150,7 @@ class SpaceFilterTest(NomaiaTestCase):
                     parcourir(valeur)
 
         parcourir(donnees)
-        # Depuis le lot 3, le creneau perso garde sa place mais perd son detail.
-        self.assertEqual(espaces.get("Occupé · Perso"), "perso")
+        # Plans separes : la vue pro ne montre plus aucune tache perso.
+        self.assertNotIn("perso", set(espaces.values()))
         self.assertNotIn("Ajouter le selecteur", espaces)
         self.assertEqual(espaces.get("Migrer les factures"), "pro")

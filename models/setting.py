@@ -136,6 +136,8 @@ DEFAULTS = {
     "work_end": "18:00",
     "lunch_start": "12:30",
     "lunch_end": "13:30",
+    # Pauses courtes retirees de la journee de travail : 'HH:MM-HH:MM, ...'.
+    "work_breaks": "",
     # Jours de la semaine travailles, lundi = 0. Un jour hors de cette liste a
     # une capacite nulle et ne declenche aucun message proactif.
     "work_days": "0,1,2,3,4",

@@ -1,7 +1,7 @@
 """Plan du jour : indicateurs lus au jour affiche et leur detail."""
 from datetime import date, timedelta
 
-from models import get_db
+from models import get_db, setting
 from services import plan_kpis
 from tests.base import NomaiaTestCase
 
@@ -101,4 +101,23 @@ class IndicateursPlanTest(NomaiaTestCase):
         task_id = self._task("Paie", self.today - timedelta(days=7))
         self._session(task_id, self.day, 45)
         data = self.client().get(f"/api/plan/side?date={self.day.isoformat()}").get_json()
+        # Vue « Tout » : un jeu d'indicateurs par espace, jamais additionnes.
+        self.assertTrue(data["kpis"]["split"])
+        self.assertEqual((data["kpis"]["pro"]["tracked_min"], data["kpis"]["perso"]["tracked_min"]), (45, 0))
+        setting.set_value("space_filter", "pro")
+        data = self.client().get(f"/api/plan/side?date={self.day.isoformat()}").get_json()
+        self.assertFalse(data["kpis"]["split"])
         self.assertEqual(data["kpis"]["tracked_min"], 45)
+
+    def test_indicateurs_filtres_par_espace(self):
+        pro = self._task("Paie", self.today - timedelta(days=7))
+        perso = self._task("Courses", self.today - timedelta(days=7))
+        get_db().execute("UPDATE task SET space = 'perso' WHERE id = ?", (perso,))
+        get_db().commit()
+        self._session(pro, self.day, 30, "09:00")
+        self._session(perso, self.day, 20, "19:00")
+        self.assertEqual(plan_kpis.kpis(self.day, "pro")["tracked_min"], 30)
+        self.assertEqual(plan_kpis.kpis(self.day, "perso")["tracked_min"], 20)
+        self.assertEqual(plan_kpis.kpis(self.day)["tracked_min"], 50)
+        self.assertEqual([item["title"] for item in plan_kpis.detail("tracked", self.day, "perso")["items"]],
+                         ["Courses"])

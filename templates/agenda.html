@@ -86,6 +86,8 @@
     <dl class="ag-detail-facts" id="evd-facts"></dl>
     <div class="ag-detail-notes" id="evd-notes" hidden></div>
     <p class="agenda-hint" id="evd-readonly" hidden></p>
+    {# Etat de cette occurrence : fait, passe ou reporte. Plus de rappel ensuite. #}
+    <div class="ag-detail-state" id="evd-state" hidden></div>
     <div class="modal-actions">
       <button type="button" class="btn-ghost" id="evd-dismiss">Fermer</button>
       <button type="button" class="btn-primary" id="evd-edit">Modifier</button>
@@ -177,5 +179,6 @@
 {% endblock %}
 
 {% block scripts %}
+  <script src="{{ url_for('static', filename='js/event_state.js') }}"></script>
   <script src="{{ url_for('static', filename='js/agenda.js') }}"></script>
 {% endblock %}

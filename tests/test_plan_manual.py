@@ -4,7 +4,7 @@ Le classement automatique propose ; l'utilisateur dispose. Une tache qu'il veut
 faire maintenant passe devant, quel que soit son score, et un jour passe se
 relit comme un bilan, pas comme un plan.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from models import get_db, setting
 from models import task as task_model
@@ -19,7 +19,9 @@ class EpinglageTest(NomaiaTestCase):
     def setUp(self):
         super().setUp()
         setting.set_value("work_start", "08:00")
-        setting.set_value("work_end", "18:00")
+        # Journee longue : aujourd'hui, le plan se recale sur l'heure reelle ; les
+        # taches doivent tenir quelle que soit l'heure du test pour garder leur ordre.
+        setting.set_value("work_end", "23:59")
         setting.set_value("lunch_start", "12:00")
         setting.set_value("lunch_end", "13:00")
         setting.set_value("plan_buffer_pct", "0")
@@ -35,7 +37,8 @@ class EpinglageTest(NomaiaTestCase):
         self.assertEqual(self._titres()[0], "Urgente")
         task_model.pin_task(self.banale["id"], self.jour.isoformat(), first=True)
 
-        plan = planner.build_plan(self.jour)
+        # Avant le debut de journee : le recalage sur maintenant ne decale rien.
+        plan = planner.build_plan(self.jour, now=datetime.combine(self.jour, time(7, 0)))
         self.assertEqual(plan["slots"][0]["task"]["title"], "Banale")
         self.assertTrue(plan["slots"][0]["pinned"])
         self.assertEqual(plan["slots"][0]["start"], "08:00")

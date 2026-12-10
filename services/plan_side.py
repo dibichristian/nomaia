@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 from models import capture as capture_model
 from models import event as event_model
+from models import space as space_model
 from services import plan_kpis, project_board
 
 MAX_SIGNALS = 3
@@ -38,7 +39,8 @@ def side(day=None):
     return {
         "day": day.isoformat(),
         # Indicateurs lus au jour affiche : un jour passe montre son propre etat.
-        "kpis": plan_kpis.kpis(day),
+        # Vue « Tout » : un jeu d'indicateurs par espace, affiches cote a cote.
+        "kpis": plan_kpis.kpis_by_space(day, space_model.scope()),
         "agenda": events,
         "signals": signals[:MAX_SIGNALS],
         "inbox": {

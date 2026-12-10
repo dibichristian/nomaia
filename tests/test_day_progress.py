@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from models import get_db, setting
 from models import plan_day as plan_day_model
+from models import task as task_model
 from services import planner
 from tests.base import NomaiaTestCase
 
@@ -25,9 +26,24 @@ class AvancementDuJourTest(NomaiaTestCase):
         )
         db.commit()
 
+    @staticmethod
+    def _fake_plans(pro_min, perso_min=0):
+        """Faux build_plan : reste planifie fixe par espace, fait du jour reel.
+
+        Ne depend ni de l'heure ni de l'agenda ; le fait du jour est compte
+        comme le vrai plan (marge en pro, estimation seule en perso).
+        """
+        restant = {"pro": pro_min, "perso": perso_min}
+
+        def fake(day=None, space="pro", now=None):
+            fait = planner.minutes_by_space(task_model.list_done_on(date.today().isoformat()))
+            return {"planned_min": restant[space], "done_min": fait[space]}
+
+        return fake
+
     def _progress(self, planned_min):
-        """Avancement avec un plan restant fixe, pour ne dependre ni de l'heure ni de l'agenda."""
-        with patch.object(planner, "build_plan", return_value={"planned_min": planned_min}):
+        """Avancement avec un plan pro restant fixe."""
+        with patch.object(planner, "build_plan", side_effect=self._fake_plans(planned_min)):
             return planner.day_progress()
 
     def test_journee_vide(self):
@@ -55,7 +71,7 @@ class AvancementDuJourTest(NomaiaTestCase):
         self.assertEqual(resultat["pct"], 50)
 
     def test_route_protegee_et_json(self):
-        with patch.object(planner, "build_plan", return_value={"planned_min": 30}):
+        with patch.object(planner, "build_plan", side_effect=self._fake_plans(30)):
             reponse = self.client().get("/api/day/progress")
         self.assertEqual(reponse.status_code, 200)
         self.assertEqual(reponse.get_json()["planned_min"], 30)
@@ -72,19 +88,10 @@ class AvancementParEspaceEtParJourTest(NomaiaTestCase):
 
     _done = AvancementDuJourTest._done
 
-    @staticmethod
-    def _plan(pro_min, perso_min):
-        """Plan restant fixe, un creneau par espace."""
-        slots = [
-            {"duration_min": pro_min, "task": {"space": "pro"}},
-            {"duration_min": perso_min, "task": {"space": "perso"}},
-        ]
-        return {"planned_min": pro_min + perso_min, "slots": slots}
-
     def test_aujourd_hui_par_espace(self):
         self._done("Pro faite", 60, space="pro")
         self._done("Perso faite", 30, space="perso")
-        with patch.object(planner, "build_plan", return_value=self._plan(60, 0)):
+        with patch.object(planner, "build_plan", side_effect=AvancementDuJourTest._fake_plans(60, 0)):
             self.assertEqual(planner.day_progress(space="pro")["pct"], 50)
             self.assertEqual(planner.day_progress(space="perso")["pct"], 100)
             self.assertEqual(planner.day_progress()["pct"], 60)

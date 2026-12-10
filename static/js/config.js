@@ -172,6 +172,7 @@ function fillForm() {
   set("cf-work-end", s.work_end);
   set("cf-lunch-start", s.lunch_start);
   set("cf-lunch-end", s.lunch_end);
+  set("cf-breaks", s.work_breaks);
   set("cf-perso-enabled", s.perso_hours_enabled);
   set("cf-perso-start", s.perso_start);
   set("cf-perso-end", s.perso_end);
@@ -780,6 +781,7 @@ const GROUPS = {
       work_end: document.getElementById("cf-work-end").value,
       lunch_start: document.getElementById("cf-lunch-start").value,
       lunch_end: document.getElementById("cf-lunch-end").value,
+      work_breaks: document.getElementById("cf-breaks").value,
       perso_hours_enabled: document.getElementById("cf-perso-enabled").value,
       perso_start: document.getElementById("cf-perso-start").value,
       perso_end: document.getElementById("cf-perso-end").value,

@@ -6,13 +6,33 @@ const { toast, callApi, escapeHtml, formatDuration, formatDeadline } = window.J;
 let runningTaskId = null;
 let sideTimer = null;
 
-const bodyEl = document.getElementById("plan-body");
-const overflowBox = document.getElementById("overflow-box");
-const overflowList = document.getElementById("overflow-list");
 const settingsModal = document.getElementById("settings-modal");
 
 const PRIORITY_LABELS = { 1: "Critique", 2: "Haute", 3: "Normale", 4: "Basse" };
-const WINDOW_LABELS = { morning: "Matin", afternoon: "Après-midi", perso: "Perso" };
+const WINDOW_LABELS = {
+  morning: "Matin", afternoon: "Après-midi", perso: "Soirée perso",
+  todo: "À faire", done: "Fait aujourd'hui", behind: "Ne tient plus aujourd'hui",
+};
+
+/* Un bloc par plan (static/templates/plan.html) : « main » montre le plan de
+ * l'espace affiche (pro en vue « Tout »), « perso » s'ajoute en vue « Tout ».
+ * Chaque bloc garde ses propres chiffres : les deux plans ne fusionnent jamais. */
+function makeBlock(name) {
+  const root = document.querySelector('.plan-block[data-block="' + name + '"]');
+  const ref = (key) => root.querySelector('[data-ref="' + key + '"]');
+  return {
+    name, root, title: ref("title"), loadText: ref("load-text"), agenda: ref("agenda"),
+    loadLabel: ref("load-label"), fill: ref("fill"), loadValue: ref("load-value"),
+    realRow: ref("real-row"), realFill: ref("real-fill"), realValue: ref("real-value"),
+    behind: ref("behind"), body: ref("body"), overflow: ref("overflow"),
+    overflowTitle: ref("overflow-title"), overflowList: ref("overflow-list"),
+    // Derniere charge affichee : le rafraichissement du temps suivi la reutilise.
+    load: { planned: null, capacity: 0, done: 0 },
+  };
+}
+
+const blocks = { main: makeBlock("main"), perso: makeBlock("perso") };
+const bodyEl = blocks.main.body;
 
 let currentDate = document.getElementById("header-date").dataset.today;
 
@@ -100,27 +120,32 @@ function slotTags(task) {
   return tags.length ? '<span class="slot-tags">' + tags.join("") + "</span>" : "";
 }
 
+/* Case horaire d'un creneau : heure, sinon duree (perso sans horaires) ou « hors délai ». */
+function slotTime(slot) {
+  if (slot.start) return "<strong>" + slot.start + "</strong><span>" + slot.end + "</span>";
+  if (slot.behind) return "<strong>—</strong><span>hors délai</span>";
+  return "<strong>" + formatDuration(slot.duration_min) + "</strong>";
+}
+
 function slotRow(slot) {
-  if (slot.masked) return maskedRow(slot.start, slot.end, slot.task.title);
   const task = slot.task;
+  const perso = slot.window === "perso";
   const pin = slot.pinned
     ? '<button type="button" class="icon-btn pin-on" data-action="unpin" title="Épinglée à la main : rendre au classement automatique" aria-label="Rendre au classement automatique">📌</button>'
     : '<button type="button" class="icon-btn" data-action="now" title="Faire maintenant (en tête de journée)" aria-label="Faire maintenant">⇧</button>';
   const fx = enter();
   return (
-    '<div class="slot plan-slot' + (slot.pinned ? " is-pinned" : "") +
+    '<div class="slot plan-slot' + (slot.pinned ? " is-pinned" : "") + (slot.behind ? " is-behind" : "") +
       (runningTaskId === task.id ? " is-running" : "") + fx.cls + '"' + fx.style +
       ' draggable="true" data-priority="' + task.priority + '" data-id="' + task.id + '">' +
       '<span class="drag-handle" title="Glisser pour réordonner" aria-hidden="true">⋮⋮</span>' +
-      '<div class="slot-time">' +
-        "<strong>" + slot.start + "</strong><span>" + slot.end + "</span>" +
-      "</div>" +
+      '<div class="slot-time">' + slotTime(slot) + "</div>" +
       checkBox(task, "done", false, "Marquer terminée") +
       '<div class="slot-body">' +
         '<button type="button" class="slot-title as-link" data-action="detail" title="Détailler">' +
           escapeHtml(task.title) + "</button>" +
         '<span class="slot-meta">' + taskMeta(task) + " · " +
-          formatDuration(slot.duration_min) + " réservées" +
+          formatDuration(slot.duration_min) + (perso ? " estimées" : " réservées") +
           (slot.pinned ? " · ordre choisi" : placementHint(slot)) + "</span>" +
       "</div>" +
       slotTags(task) +
@@ -134,7 +159,7 @@ function slotRow(slot) {
   );
 }
 
-// Creneau de l'autre espace (selecteur Pro ou Perso) : le temps reste pris,
+// Rendez-vous de l'autre espace (selecteur Pro ou Perso) : le temps reste pris,
 // le detail est cache, aucune action possible.
 function maskedRow(start, end, label) {
   const fx = enter();
@@ -155,8 +180,15 @@ function eventRow(item) {
   const lieu = item.location ? " · " + escapeHtml(item.location) : "";
   const projet = item.project_name ? " · " + escapeHtml(item.project_name) : "";
   const fx = enter();
+  // Une absence n'est pas un rendez-vous : rien a marquer.
+  const actions = item.id && item.kind !== "absence"
+    ? '<div class="slot-actions ev-state">' + window.EventState.buttons(item) + "</div>"
+    : "";
   return (
-    '<div class="slot event' + fx.cls + '"' + fx.style + ' data-kind="' + escapeHtml(item.kind) + '">' +
+    '<div class="slot event' + (item.state ? " is-" + escapeHtml(item.state) : "") + fx.cls + '"' + fx.style +
+      ' data-kind="' + escapeHtml(item.kind) + '" data-event-id="' + (item.id || "") + '"' +
+      ' data-day="' + escapeHtml(item.starts_at.slice(0, 10)) + '" data-start="' + escapeHtml(item.starts_at) + '"' +
+      ' data-title="' + escapeHtml(item.title) + '">' +
       '<span class="slot-hour">' + escapeHtml(item.starts_at.slice(11, 16)) + "</span>" +
       '<div class="slot-body">' +
         '<span class="slot-title">' + escapeHtml(item.title) + "</span>" +
@@ -166,9 +198,31 @@ function eventRow(item) {
           escapeHtml(item.ends_at.slice(11, 16)) + lieu + projet +
         "</span>" +
       "</div>" +
+      actions +
     "</div>"
   );
 }
+
+// Etat d'un rendez-vous du fil (fait, passe, reporte) : plus de rappel ensuite.
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-event-state]");
+  const row = button && button.closest(".slot.event");
+  if (!row || !row.dataset.eventId) return;
+  const item = { id: Number(row.dataset.eventId), title: row.dataset.title, starts_at: row.dataset.start };
+  const status = button.dataset.eventState;
+  try {
+    if (status === "clear") {
+      await window.EventState.clear(item, row.dataset.day);
+      toast("Rendez-vous remis à l'état prévu.");
+    } else {
+      if (!(await window.EventState.apply(item, row.dataset.day, status))) return;
+      toast(status === "postponed" ? "Rendez-vous reporté." : "Rendez-vous marqué : plus de rappel.");
+    }
+    await reload();
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
 
 // Tache deja faite aujourd'hui, a son heure dans le fil : grisee et cochee
 // comme au bilan d'un jour passe ; decocher la rouvre. Pas de glisser-deposer.
@@ -192,7 +246,8 @@ function doneRow(task) {
 // Creneaux de travail et reunions dans un seul fil horaire : la journee se
 // lit comme elle se deroule, pas en deux listes separees.
 function timeline(plan) {
-  const entrees = (plan.slots || []).map((slot) => ({ at: slot.start, kind: "task", slot: slot }));
+  // Creneau sans heure (perso sans horaires, hors delai) : en fin de fil.
+  const entrees = (plan.slots || []).map((slot) => ({ at: slot.start || "~", kind: "task", slot: slot }));
   (plan.events || []).forEach((item) => {
     entrees.push({ at: item.starts_at.slice(11, 16), kind: "event", event: item });
   });
@@ -206,7 +261,7 @@ function timeline(plan) {
 
 // Bouton « Faites (N) » : visible aujourd'hui seulement, s'il y a du travail fait.
 function renderDoneToggle(plan) {
-  const count = (plan.done_today || []).length;
+  const count = (plan.done_today || []).length + ((plan.perso || {}).done_today || []).length;
   doneToggleEl.hidden = !count;
   doneToggleEl.textContent = "Faites (" + count + ")";
   doneToggleEl.setAttribute("aria-pressed", String(showDone));
@@ -250,12 +305,17 @@ function fromIsoDay(iso) {
 
 function render(plan) {
   renderDoneToggle(plan);
+  const split = Boolean(plan.perso);
+  blocks.main.title.hidden = !split;
+  blocks.main.title.textContent = "Plan pro";
+  blocks.perso.root.hidden = !split || Boolean(plan.past);
   if (plan.past) {
+    blocks.main.title.hidden = true;
     renderPast(plan);
     return;
   }
   hintEl.hidden = false;
-  resetOrderEl.hidden = !plan.pinned_count;
+  resetOrderEl.hidden = !(plan.pinned_count || (split && plan.perso.pinned_count));
   renderRisks(plan.risks);
 
   const day = new Date(plan.date + "T00:00:00");
@@ -265,38 +325,63 @@ function render(plan) {
     month: "long",
   });
 
-  const load = plan.load_pct;
-  document.getElementById("pl-load-text").textContent =
-    formatDuration(plan.planned_min) + " planifiées sur " +
-    formatDuration(plan.capacity_min) + " (" + load + " %)";
+  renderBlock(blocks.main, plan);
+  if (split) renderBlock(blocks.perso, plan.perso);
+}
 
-  const agenda = document.getElementById("pl-agenda");
-  if (agenda) {
-    // Une capacite reduite sans explication passe pour une erreur de calcul.
-    if (plan.busy_min) {
-      agenda.textContent =
-        formatDuration(plan.busy_min) + " d'agenda, " +
-        (plan.events || []).length + " rendez-vous";
-      agenda.hidden = false;
-    } else {
-      agenda.hidden = true;
-    }
+/* Texte de charge d'un plan : prevu (marge a part), capacite, fait, reste dispo. */
+function loadSummary(plan) {
+  const timed = plan.capacity_min !== null && plan.capacity_min !== undefined;
+  const parts = ["Prévu " + asDuration(plan.forecast_min) +
+    (plan.buffer_min ? " (dont " + formatDuration(plan.buffer_min) + " de marge)" : "") +
+    (timed ? " sur " + asDuration(plan.capacity_min) : "")];
+  if (plan.done_min) parts.push("fait " + formatDuration(plan.done_min));
+  if (plan.free_left_min !== null && plan.free_left_min !== undefined) {
+    parts.push("reste dispo " + asDuration(plan.free_left_min));
   }
+  if (!timed) parts.push(plural((plan.slots || []).length, "tâche") + " retenue" + ((plan.slots || []).length > 1 ? "s" : ""));
+  return parts.join(" · ");
+}
 
-  const fill = document.getElementById("pl-load-fill");
-  fill.style.width = Math.min(load, 100) + "%";
-  fill.classList.toggle("full", load >= 90);
-  renderLoadValues(plan.planned_min, plan.capacity_min, plan.tracked_day_min);
+/* Charge d'un bloc : prevu sur la capacite (pro, perso avec horaires), ou fait sur prevu (perso sans horaires). */
+function renderLoad(block, plan) {
+  const timed = plan.capacity_min !== null && plan.capacity_min !== undefined;
+  block.loadText.textContent = loadSummary(plan);
+  // Une capacite reduite sans explication passe pour une erreur de calcul.
+  if (plan.busy_min) {
+    block.agenda.textContent = formatDuration(plan.busy_min) + " d'agenda, " + (plan.events || []).length + " rendez-vous";
+    block.agenda.hidden = false;
+  } else {
+    block.agenda.hidden = true;
+  }
+  block.loadLabel.textContent = timed ? "Prévu" : "Fait";
+  block.load.done = plan.done_min || 0;
+  const load = timed ? plan.load_pct : loadPct(plan.done_min, plan.forecast_min);
+  block.fill.style.width = Math.min(load, 100) + "%";
+  block.fill.classList.toggle("full", timed && load >= 90);
+  renderLoadValues(block, plan.forecast_min, timed ? plan.capacity_min : null, plan.tracked_day_min);
+
+  block.behind.hidden = !plan.behind_min;
+  block.behind.textContent = plan.behind_min
+    ? formatDuration(plan.behind_min) + " du prévu ne tiennent plus d'ici la fin de journée : décale, délègue ou réduis."
+    : "";
+}
+
+/* Rendu d'un plan dans son bloc : charge, fil horaire, puis ce qui reste hors du plan. */
+function renderBlock(block, plan) {
+  block.body.dataset.space = plan.space;
+  renderLoad(block, plan);
 
   const fil = timeline(plan);
-
   if (plan.day_off) {
-    renderDayOff(plan, fil);
+    renderDayOff(block, plan, fil);
     return;
   }
 
   if (!fil.length) {
-    bodyEl.innerHTML = '<p class="empty">Rien à placer aujourd\'hui. Journée libre.</p>';
+    block.body.innerHTML = plan.space === "perso"
+      ? '<p class="empty">Rien de prévu en perso. Choisis dans la liste ci-dessous.</p>'
+      : '<p class="empty">Rien à placer aujourd\'hui. Journée libre.</p>';
   } else {
     let html = "";
     let window = null;
@@ -306,50 +391,64 @@ function render(plan) {
         return;
       }
       // Une periode qui n'a que du travail fait garde son titre.
-      const entryWindow = entree.kind === "done" ? entree.task.window : entree.slot.window;
+      const entryWindow = entryWindowOf(entree, plan);
       if (entryWindow !== window && WINDOW_LABELS[entryWindow]) {
         window = entryWindow;
         html += '<h3 class="window-title">' + WINDOW_LABELS[window] + "</h3>";
       }
       html += entree.kind === "done" ? doneRow(entree.task) : slotRow(entree.slot);
     });
-    bodyEl.innerHTML = html;
+    block.body.innerHTML = html;
   }
-
-  if (plan.overflow.length) {
-    overflowBox.hidden = false;
-    overflowList.innerHTML = plan.overflow
-      .map(
-        (task) => {
-          const fx = enter();
-          return '<div class="slot compact' + fx.cls + '"' + fx.style +
-            ' data-priority="' + task.priority + '" data-id="' + task.id + '">' +
-            checkBox(task, "done", false, "Marquer terminée") +
-            '<div class="slot-body">' +
-              '<button type="button" class="slot-title as-link" data-action="detail" title="Détailler">' +
-                escapeHtml(task.title) + "</button>" +
-              '<span class="slot-meta">' + taskMeta(task) + " · " +
-                formatDuration(task.estimate_min) + "</span>" +
-            "</div>" +
-            '<button type="button" class="btn-ghost slot-now" data-action="now" title="La placer en tête de journée">Maintenant</button>' +
-          "</div>";
-        }
-      )
-      .join("");
-  } else {
-    overflowBox.hidden = true;
-  }
+  renderOverflow(block, plan);
 }
 
-// Jour non travaille : le serveur ne planifie rien (capacite nulle). Le bandeau
-// remplace la charge et l'etat vide ; les evenements du jour restent visibles.
-function renderDayOff(plan, fil) {
-  document.getElementById("pl-load-text").textContent = "Jour de repos";
-  document.getElementById("pl-agenda").hidden = true;
-  const fill = document.getElementById("pl-load-fill");
-  fill.style.width = "0%";
-  fill.classList.remove("full");
-  renderLoadValues(null, 0, plan.tracked_day_min);
+/* Periode affichee d'une entree du fil : matin, apres-midi, soiree perso, ou groupe sans heure. */
+function entryWindowOf(entree, plan) {
+  if (entree.kind === "done") return plan.timed ? entree.task.window : "done";
+  if (entree.slot.behind) return "behind";
+  return plan.timed ? entree.slot.window : "todo";
+}
+
+/* Hors du plan : ce qui ne rentre pas (pro), ou ce qui attend d'etre choisi (perso). */
+function renderOverflow(block, plan) {
+  const perso = plan.space === "perso";
+  if (!plan.overflow.length) {
+    block.overflow.hidden = true;
+    return;
+  }
+  block.overflow.hidden = false;
+  block.overflowTitle.textContent = perso ? "À choisir pour aujourd'hui" : "Ne rentre pas dans la journée";
+  block.overflowList.innerHTML = plan.overflow
+    .map((task) => {
+      const fx = enter();
+      const action = perso
+        ? '<button type="button" class="btn-ghost slot-now" data-action="today" title="La retenir pour ce jour">Aujourd\'hui</button>'
+        : '<button type="button" class="btn-ghost slot-now" data-action="now" title="La placer en tête de journée">Maintenant</button>';
+      return '<div class="slot compact' + fx.cls + '"' + fx.style +
+        ' data-priority="' + task.priority + '" data-id="' + task.id + '">' +
+        checkBox(task, "done", false, "Marquer terminée") +
+        '<div class="slot-body">' +
+          '<button type="button" class="slot-title as-link" data-action="detail" title="Détailler">' +
+            escapeHtml(task.title) + "</button>" +
+          '<span class="slot-meta">' + taskMeta(task) + " · " +
+            formatDuration(task.estimate_min) + "</span>" +
+        "</div>" +
+        action +
+      "</div>";
+    })
+    .join("");
+}
+
+// Jour non travaille : le serveur ne planifie rien en pro (capacite nulle). Le
+// bandeau remplace l'etat vide ; les evenements du jour restent visibles.
+function renderDayOff(block, plan, fil) {
+  block.loadText.textContent = "Jour de repos";
+  block.agenda.hidden = true;
+  block.behind.hidden = true;
+  block.fill.style.width = "0%";
+  block.fill.classList.remove("full");
+  renderLoadValues(block, null, 0, plan.tracked_day_min);
 
   let html =
     '<div class="plan-dayoff"><strong>Jour de repos</strong> — ' +
@@ -358,10 +457,10 @@ function renderDayOff(plan, fil) {
   fil
     .filter((entree) => entree.kind === "event" || entree.kind === "done")
     .forEach((entree) => { html += entree.kind === "done" ? doneRow(entree.task) : eventRow(entree.event); });
-  bodyEl.innerHTML = html;
+  block.body.innerHTML = html;
 
   // Les taches non placees ne sont pas en retard un jour de repos : pas d'alerte.
-  overflowBox.hidden = true;
+  block.overflow.hidden = true;
 }
 
 /* ---------- Jour passe : bilan et rattrapage ---------- */
@@ -387,10 +486,13 @@ function pastRow(task, done) {
 }
 
 function renderPast(plan) {
+  const block = blocks.main;
   renderRisks([]);
   hintEl.hidden = true;
   resetOrderEl.hidden = true;
-  overflowBox.hidden = true;
+  block.overflow.hidden = true;
+  block.behind.hidden = true;
+  block.loadLabel.textContent = "Prévu";
 
   const day = fromIsoDay(plan.date);
   document.getElementById("pl-date").textContent = day.toLocaleDateString("fr-FR", {
@@ -398,15 +500,15 @@ function renderPast(plan) {
     day: "numeric",
     month: "long",
   });
-  document.getElementById("pl-load-text").textContent =
+  block.loadText.textContent =
     plan.done.length + " tâche(s) bouclée(s) · " + formatDuration(plan.done_min) + " estimées" +
     (plan.tracked_min ? " · " + formatDuration(plan.tracked_min) + " suivies" : "");
-  document.getElementById("pl-agenda").hidden = true;
-  const fill = document.getElementById("pl-load-fill");
+  block.agenda.hidden = true;
   const load = loadPct(plan.planned_day_min, plan.day_capacity_min);
-  fill.style.width = Math.min(load, 100) + "%";
-  fill.classList.toggle("full", load >= 90);
-  renderLoadValues(plan.planned_day_min, plan.day_capacity_min, plan.tracked_day_min);
+  block.load.done = plan.done_min || 0;
+  block.fill.style.width = Math.min(load, 100) + "%";
+  block.fill.classList.toggle("full", load >= 90);
+  renderLoadValues(block, plan.planned_day_min, plan.day_capacity_min, plan.tracked_day_min);
 
   let html = '<h3 class="window-title">Bouclées ce jour-là</h3>';
   html += plan.done.length
@@ -425,7 +527,7 @@ function renderPast(plan) {
     ? plan.open.map((task) => pastRow(task, false)).join("")
     : '<p class="empty">Aucune tâche ouverte à rattraper.</p>';
 
-  bodyEl.innerHTML = html;
+  block.body.innerHTML = html;
 }
 
 function renderTimer(session) {
@@ -468,6 +570,12 @@ async function reload(animate) {
   }
 }
 
+/* Espace du plan qui contient un element (bloc pro ou perso). */
+function spaceOf(element) {
+  const body = element.closest(".plan-block")?.querySelector('[data-ref="body"]');
+  return body ? body.dataset.space || null : null;
+}
+
 /* ---------- Actions ---------- */
 
 document.addEventListener("click", async (event) => {
@@ -495,6 +603,14 @@ document.addEventListener("click", async (event) => {
       });
       await reload();
       toast("Placée en tête de journée.");
+    } else if (trigger.dataset.action === "today") {
+      await callApi("/api/plan/pin/" + taskId, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: currentDate, position: "end" }),
+      });
+      await reload();
+      toast("Retenue pour ce jour.");
     } else if (trigger.dataset.action === "unpin") {
       await callApi("/api/plan/pin/" + taskId, { method: "DELETE" });
       await reload();
@@ -539,68 +655,81 @@ document.addEventListener("click", async (event) => {
 
 let draggedId = null;
 
-function taskSlots() {
-  return Array.from(bodyEl.querySelectorAll(".slot[draggable='true']"));
+function taskSlots(body) {
+  return Array.from(body.querySelectorAll(".slot[draggable='true']"));
 }
 
-function clearDropMarks() {
-  bodyEl.querySelectorAll(".drop-before, .drop-after").forEach((node) => {
+function clearDropMarks(body) {
+  body.querySelectorAll(".drop-before, .drop-after").forEach((node) => {
     node.classList.remove("drop-before", "drop-after");
   });
 }
 
-bodyEl.addEventListener("dragstart", (event) => {
-  const slot = event.target.closest(".slot[draggable='true']");
-  if (!slot) return;
-  draggedId = slot.dataset.id;
-  slot.classList.add("is-dragging");
-  event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", draggedId);
-});
+/* Glisser-deposer dans un plan : l'ordre envoye ne remplace que l'epinglage de son espace. */
+function bindDrag(body) {
+  body.addEventListener("dragstart", (event) => {
+    const slot = event.target.closest(".slot[draggable='true']");
+    if (!slot) return;
+    draggedId = slot.dataset.id;
+    slot.classList.add("is-dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", draggedId);
+  });
 
-bodyEl.addEventListener("dragend", () => {
-  draggedId = null;
-  clearDropMarks();
-  bodyEl.querySelectorAll(".is-dragging").forEach((node) => node.classList.remove("is-dragging"));
-});
+  body.addEventListener("dragend", () => {
+    draggedId = null;
+    clearDropMarks(body);
+    body.querySelectorAll(".is-dragging").forEach((node) => node.classList.remove("is-dragging"));
+  });
 
-bodyEl.addEventListener("dragover", (event) => {
-  const target = event.target.closest(".slot[draggable='true']");
-  if (!draggedId || !target || target.dataset.id === draggedId) return;
-  event.preventDefault();
-  const box = target.getBoundingClientRect();
-  const after = event.clientY > box.top + box.height / 2;
-  clearDropMarks();
-  target.classList.add(after ? "drop-after" : "drop-before");
-});
+  body.addEventListener("dragover", (event) => {
+    const target = event.target.closest(".slot[draggable='true']");
+    // Une tache ne passe pas d'un plan a l'autre : son espace ne change pas ici.
+    if (!draggedId || !target || target.dataset.id === draggedId || !taskSlots(body).some((n) => n.dataset.id === draggedId)) return;
+    event.preventDefault();
+    const box = target.getBoundingClientRect();
+    const after = event.clientY > box.top + box.height / 2;
+    clearDropMarks(body);
+    target.classList.add(after ? "drop-after" : "drop-before");
+  });
 
-bodyEl.addEventListener("drop", async (event) => {
-  const target = event.target.closest(".slot[draggable='true']");
-  if (!draggedId || !target || target.dataset.id === draggedId) return;
-  event.preventDefault();
+  body.addEventListener("drop", async (event) => {
+    const target = event.target.closest(".slot[draggable='true']");
+    if (!draggedId || !target || target.dataset.id === draggedId) return;
+    event.preventDefault();
 
-  const after = target.classList.contains("drop-after");
-  const ordre = taskSlots().map((node) => node.dataset.id).filter((id) => id !== draggedId);
-  const index = ordre.indexOf(target.dataset.id) + (after ? 1 : 0);
-  ordre.splice(index, 0, draggedId);
-  clearDropMarks();
+    const after = target.classList.contains("drop-after");
+    const ordre = taskSlots(body).map((node) => node.dataset.id).filter((id) => id !== draggedId);
+    const index = ordre.indexOf(target.dataset.id) + (after ? 1 : 0);
+    ordre.splice(index, 0, draggedId);
+    clearDropMarks(body);
 
-  try {
-    await callApi("/api/plan/order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: currentDate, task_ids: ordre.map(Number) }),
-    });
-    await reload();
-    toast("Ordre de la journée enregistré.");
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
+    try {
+      await callApi("/api/plan/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: currentDate, task_ids: ordre.map(Number), space: body.dataset.space }),
+      });
+      await reload();
+      toast("Ordre de la journée enregistré.");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  });
+}
+
+bindDrag(blocks.main.body);
+bindDrag(blocks.perso.body);
 
 resetOrderEl.addEventListener("click", async () => {
   try {
-    await callApi("/api/plan/order?date=" + currentDate, { method: "DELETE" });
+    // Chaque plan visible revient au classement automatique, l'un apres l'autre.
+    const spaces = [blocks.main, blocks.perso]
+      .filter((block) => !block.root.hidden && block.body.dataset.space)
+      .map((block) => block.body.dataset.space);
+    for (const space of spaces) {
+      await callApi("/api/plan/order?date=" + currentDate + "&space=" + space, { method: "DELETE" });
+    }
     await reload();
     toast("NOMAIA reprend la main sur l'ordre.");
   } catch (error) {
@@ -650,6 +779,7 @@ function fillSettings(settings) {
   document.getElementById("st-work-end").value = settings.work_end;
   document.getElementById("st-lunch-start").value = settings.lunch_start;
   document.getElementById("st-lunch-end").value = settings.lunch_end;
+  document.getElementById("st-breaks").value = settings.work_breaks || "";
   document.getElementById("st-buffer").value = settings.plan_buffer_pct;
   document.getElementById("st-horizon").value = settings.plan_horizon_days;
 }
@@ -671,6 +801,7 @@ document.getElementById("settings-form").addEventListener("submit", async (event
     work_end: document.getElementById("st-work-end").value,
     lunch_start: document.getElementById("st-lunch-start").value,
     lunch_end: document.getElementById("st-lunch-end").value,
+    work_breaks: document.getElementById("st-breaks").value,
     plan_buffer_pct: document.getElementById("st-buffer").value,
     plan_horizon_days: document.getElementById("st-horizon").value,
   };
@@ -730,16 +861,29 @@ function dayPosition() {
 // Dernier plan affiche : le detail « Planifie » se lit dedans, sans requete.
 let lastPlan = null;
 
+/* Valeur a deux lignes (vue « Tout ») : pro et perso cote a cote, jamais additionnes. */
+function setSplit(element, pro, perso) {
+  element.dataset.value = 0;
+  element.innerHTML = '<span class="kpi-split"><span><em>Pro</em>' + escapeHtml(pro) +
+    "</span><span><em>Perso</em>" + escapeHtml(perso) + "</span></span>";
+}
+
+const orDash = (minutes) => (minutes === null || minutes === undefined ? "—" : asDuration(minutes));
+
 function renderPlannedKpi(plan) {
   lastPlan = plan;
   const value = document.getElementById("kpi-planned");
   const hint = document.getElementById("kpi-planned-hint");
   document.getElementById("kpi-planned-label").textContent =
-    dayPosition() === "today" ? "Planifié aujourd'hui" : "Planifié ce jour-là";
+    dayPosition() === "today" ? "Prévu aujourd'hui" : "Prévu ce jour-là";
 
-  // Jour passe : le planifie note ce jour-la, s'il l'a ete.
+  // Jour passe : le prevu note ce jour-la, s'il l'a ete.
   if (plan.past) {
-    if (plan.planned_day_min === null || plan.planned_day_min === undefined) {
+    const bySpace = plan.planned_by_space;
+    if (!plan.space && bySpace && (bySpace.pro !== null || bySpace.perso !== null)) {
+      setSplit(value, orDash(bySpace.pro), orDash(bySpace.perso));
+      hint.textContent = (plan.done || []).length + " tâche(s) bouclée(s)";
+    } else if (plan.planned_day_min === null || plan.planned_day_min === undefined) {
       value.textContent = "—";
       value.dataset.value = 0;
       hint.textContent = "non noté ce jour-là";
@@ -752,7 +896,17 @@ function renderPlannedKpi(plan) {
 
   const slots = (plan.slots || []).length;
   const events = (plan.events || []).length;
-  countTo(value, plan.planned_min || 0, asDuration);
+  if (plan.perso) {
+    setSplit(value, asDuration(plan.forecast_min), asDuration(plan.perso.forecast_min));
+    hint.textContent = slots + " créneau" + (slots > 1 ? "x" : "") + " pro, " +
+      plural(plan.perso.slots.length, "tâche") + " perso";
+    return;
+  }
+  countTo(value, plan.forecast_min || 0, asDuration);
+  if (plan.space === "perso") {
+    hint.textContent = plural(slots, "tâche") + (plan.done_min ? ", " + formatDuration(plan.done_min) + " faites" : "");
+    return;
+  }
   hint.textContent =
     plan.capacity_min ? slots + " créneau" + (slots > 1 ? "x" : "") + ", " + events + " rendez-vous" : "jour de repos";
 }
@@ -772,30 +926,10 @@ function setSideHtml(id, html) {
 }
 
 function renderSide(data) {
-  const kpis = data.kpis;
-  const tracked = document.getElementById("kpi-tracked");
   // Reponse d'un jour quitte entre-temps : les indicateurs affiches restent.
   if (data.day !== currentDate) return;
-  const position = dayPosition();
-  if (kpis.tracked_min === null) {
-    tracked.textContent = "—";
-    tracked.dataset.value = 0;
-    document.getElementById("kpi-tracked-hint").textContent = "jour à venir";
-  } else {
-    countTo(tracked, kpis.tracked_min, asDuration);
-    document.getElementById("kpi-tracked-hint").textContent = position === "past"
-      ? "chronométré ce jour-là"
-      : runningTaskId ? "chronomètre en cours" : "chronomètre arrêté";
-    // Temps suivi rafraichi chaque minute : la barre temps reel suit.
-    renderLoadValues(loadState.planned, loadState.capacity, kpis.tracked_min);
-  }
-  countTo(document.getElementById("kpi-late"), kpis.late_count, asCount);
-  document.getElementById("kpi-late-hint").textContent = position === "past"
-    ? "en retard à la fin de ce jour-là"
-    : position === "future" ? "en retard ce jour-là si rien ne bouge" : "tâches à échéance dépassée";
-  countTo(document.getElementById("kpi-client"), kpis.client.count, asCount);
-  document.getElementById("kpi-client-hint").textContent = kpis.client.oldest_days !== null
-    ? "plus ancienne : " + kpis.client.oldest_days + " jour" + (kpis.client.oldest_days > 1 ? "s" : "") : "rien en attente";
+  if (data.kpis.split) renderSplitKpis(data.kpis);
+  else renderKpis(data.kpis);
 
   setSideHtml("ps-agenda", data.agenda.length
     ? '<ul class="ps-list">' + data.agenda.map((ev) =>
@@ -823,6 +957,53 @@ function renderSide(data) {
     : sideEmpty("Rien de déposé pour l'instant."));
 }
 
+/* Indications sous les tuiles, selon le jour vu. */
+function kpiHints(trackedNull, oldestDays) {
+  const position = dayPosition();
+  document.getElementById("kpi-tracked-hint").textContent = trackedNull
+    ? "jour à venir"
+    : position === "past" ? "chronométré ce jour-là" : runningTaskId ? "chronomètre en cours" : "chronomètre arrêté";
+  document.getElementById("kpi-late-hint").textContent = position === "past"
+    ? "en retard à la fin de ce jour-là"
+    : position === "future" ? "en retard ce jour-là si rien ne bouge" : "tâches à échéance dépassée";
+  document.getElementById("kpi-client-hint").textContent = oldestDays !== null && oldestDays !== undefined
+    ? "plus ancienne : " + plural(oldestDays, "jour") : "rien en attente";
+}
+
+/* Indicateurs d'un seul espace (vue Pro ou Perso). */
+function renderKpis(kpis) {
+  const tracked = document.getElementById("kpi-tracked");
+  if (kpis.tracked_min === null) {
+    tracked.textContent = "—";
+    tracked.dataset.value = 0;
+  } else {
+    countTo(tracked, kpis.tracked_min, asDuration);
+    // Temps suivi rafraichi chaque minute : la barre temps reel suit.
+    if (!lastPlan || !lastPlan.past) {
+      renderLoadValues(blocks.main, blocks.main.load.planned, blocks.main.load.capacity, kpis.tracked_min);
+    }
+  }
+  countTo(document.getElementById("kpi-late"), kpis.late_count, asCount);
+  countTo(document.getElementById("kpi-client"), kpis.client.count, asCount);
+  kpiHints(kpis.tracked_min === null, kpis.client.oldest_days);
+}
+
+/* Vue « Tout » : chaque tuile montre pro et perso cote a cote, sans les additionner. */
+function renderSplitKpis(kpis) {
+  const { pro, perso } = kpis;
+  setSplit(document.getElementById("kpi-tracked"), orDash(pro.tracked_min), orDash(perso.tracked_min));
+  setSplit(document.getElementById("kpi-late"), asCount(pro.late_count), asCount(perso.late_count));
+  setSplit(document.getElementById("kpi-client"), asCount(pro.client.count), asCount(perso.client.count));
+  if (pro.tracked_min !== null && lastPlan && !lastPlan.past) {
+    renderLoadValues(blocks.main, blocks.main.load.planned, blocks.main.load.capacity, pro.tracked_min);
+    if (!blocks.perso.root.hidden) {
+      renderLoadValues(blocks.perso, blocks.perso.load.planned, blocks.perso.load.capacity, perso.tracked_min);
+    }
+  }
+  const oldest = [pro.client.oldest_days, perso.client.oldest_days].filter((value) => value !== null);
+  kpiHints(pro.tracked_min === null, oldest.length ? Math.max(...oldest) : null);
+}
+
 async function loadSide() {
   clearTimeout(sideTimer);
   try {
@@ -838,7 +1019,7 @@ async function loadSide() {
 
 const kpiDialog = document.getElementById("kpi-detail");
 const kpiBody = document.getElementById("kd-body");
-const KPI_TITLES = { planned: "Planifié", tracked: "Temps suivi", late: "En retard", client: "Attente client" };
+const KPI_TITLES = { planned: "Prévu", tracked: "Temps suivi", late: "En retard", client: "Attente client" };
 
 /* Une ligne du detail : titre (ouvre la fiche si c'est une tache), precisions, valeur. */
 function kpiRow(taskId, title, meta, value, extraClass) {
@@ -865,31 +1046,53 @@ function kpiTotal(label, value) {
 
 const plural = (count, word) => count + " " + word + (count > 1 ? "s" : "");
 
-/* Planifie : creneaux du plan (aujourd'hui, a venir) ou taches bouclees (jour passe). */
+/* Prevu : creneaux du plan (aujourd'hui, a venir) ou taches bouclees (jour passe). */
 function plannedDetail(plan) {
   if (plan.past) {
     const rows = (plan.done || []).map((task) =>
       kpiRow(task.id, task.title, task.project_name || "",
         formatDuration(task.estimate_min) + (task.tracked_min ? " · " + formatDuration(task.tracked_min) + " suivies" : "")));
+    const bySpace = plan.planned_by_space;
+    const total = !plan.space && bySpace
+      ? kpiTotal("Prévu pro", orDash(bySpace.pro)) + kpiTotal("Prévu perso", orDash(bySpace.perso))
+      : kpiTotal("Prévu ce jour-là", asDuration(plan.planned_day_min));
     return (
       (plan.planned_day_min === null || plan.planned_day_min === undefined
-        ? '<p class="kd-note">Le planifié n\'a pas été noté ce jour-là (plan du jour non ouvert).</p>'
-        : kpiTotal("Planifié ce jour-là", asDuration(plan.planned_day_min))) +
+        ? '<p class="kd-note">Le prévu n\'a pas été noté ce jour-là (plan du jour non ouvert).</p>'
+        : total) +
       '<h3 class="kd-section">Bouclées ce jour-là</h3>' +
       kpiList(rows, "Aucune tâche cochée ce jour-là.") +
-      '<p class="kd-note">Les créneaux d\'un jour passé ne sont pas conservés : seul le total planifié est noté.</p>'
+      '<p class="kd-note">Les créneaux d\'un jour passé ne sont pas conservés : seul le total prévu est noté.</p>'
     );
   }
+  if (!plan.perso) return planDetailSection(plan);
+  return '<h3 class="kd-section">Pro</h3>' + planDetailSection(plan) +
+    '<h3 class="kd-section">Perso</h3>' + planDetailSection(plan.perso);
+}
+
+/* Detail du prevu d'un plan : creneaux, puis fait + reste = prevu, marge et capacite a part. */
+function planDetailSection(plan) {
   if (plan.day_off) return '<p class="kd-empty">Jour de repos : rien n\'est planifié.</p>';
   const rows = (plan.slots || []).map((slot) =>
-    kpiRow(slot.task.id, slot.task.title, slot.start + " – " + slot.end + (slot.task.project_name ? " · " + slot.task.project_name : ""),
-      formatDuration(slot.duration_min)));
+    kpiRow(slot.task.id, slot.task.title,
+      (slot.start ? slot.start + " – " + slot.end : slot.behind ? "ne tient plus aujourd'hui" : "à faire") +
+        (slot.task.project_name ? " · " + slot.task.project_name : ""),
+      formatDuration(slot.duration_min), slot.behind ? "is-behind" : ""));
+  const timed = plan.capacity_min !== null && plan.capacity_min !== undefined;
   const overflow = (plan.overflow || []).length;
   return (
-    kpiList(rows, "Aucun créneau planifié.") +
-    kpiTotal("Total planifié", asDuration(plan.planned_min) + " sur " + asDuration(plan.capacity_min)) +
-    (overflow ? '<p class="kd-note">' + plural(overflow, "tâche") + " ne rentre" + (overflow > 1 ? "nt" : "") +
-      " pas dans la journée.</p>" : "")
+    kpiList(rows, plan.space === "perso" ? "Aucune tâche perso retenue." : "Aucun créneau planifié.") +
+    (plan.done_min ? kpiTotal("Fait aujourd'hui", asDuration(plan.done_min)) : "") +
+    kpiTotal("Reste planifié", asDuration(plan.planned_min)) +
+    kpiTotal("Prévu", asDuration(plan.forecast_min) +
+      (plan.buffer_min ? " (dont " + formatDuration(plan.buffer_min) + " de marge)" : "")) +
+    (timed ? kpiTotal("Capacité", asDuration(plan.capacity_min)) : "") +
+    (plan.free_left_min !== null && plan.free_left_min !== undefined
+      ? kpiTotal("Reste dispo", asDuration(plan.free_left_min)) : "") +
+    (overflow
+      ? '<p class="kd-note">' + plural(overflow, "tâche") +
+        (plan.space === "perso" ? " à choisir pour ce jour." : " ne rentre" + (overflow > 1 ? "nt" : "") + " pas dans la journée.") + "</p>"
+      : "")
   );
 }
 
@@ -966,36 +1169,38 @@ kpiDialog.addEventListener("click", (event) => {
 
 /* ---------- Charge : planifie et temps reel ---------- */
 
-// Derniere charge affichee : le rafraichissement du temps suivi la reutilise.
-const loadState = { planned: null, capacity: 0 };
-
-/* Pourcentage d'une duree sur la capacite du jour (0 sans capacite). */
+/* Pourcentage d'une duree sur une reference (0 sans reference). */
 function loadPct(minutes, capacity) {
   return capacity ? Math.round((minutes || 0) / capacity * 100) : 0;
 }
 
-/* Valeurs des barres de charge. `planned` null : planifie non note ce jour-la ;
- * `tracked` absent : pas de temps reel (jour futur), la ligne est masquee. */
-function renderLoadValues(planned, capacity, tracked) {
-  loadState.planned = planned;
-  loadState.capacity = capacity || 0;
+/* Valeurs des barres de charge d'un bloc. `planned` null : prevu non note ce
+ * jour-la ; `capacity` null : perso sans horaires, le temps reel se lit alors
+ * sur le prevu ; `tracked` absent : pas de temps reel (jour futur). */
+function renderLoadValues(block, planned, capacity, tracked) {
+  block.load.planned = planned;
+  block.load.capacity = capacity;
 
-  document.getElementById("pl-load-value").textContent = planned === null || planned === undefined
-    ? "non noté"
-    : asDuration(planned) + (capacity ? " · " + loadPct(planned, capacity) + " %" : "");
+  if (capacity === null || capacity === undefined) {
+    // Perso sans horaires : la barre montre le fait sur le prevu.
+    block.loadValue.textContent = planned === null || planned === undefined
+      ? "non noté" : asDuration(block.load.done) + " / " + asDuration(planned);
+  } else {
+    block.loadValue.textContent = planned === null || planned === undefined
+      ? "non noté"
+      : asDuration(planned) + (capacity ? " · " + loadPct(planned, capacity) + " %" : "");
+  }
 
-  const row = document.getElementById("pl-real-row");
   if (tracked === undefined || tracked === null) {
-    row.hidden = true;
+    block.realRow.hidden = true;
     return;
   }
-  row.hidden = false;
-  const pct = loadPct(tracked, capacity);
-  const fill = document.getElementById("pl-real-fill");
-  fill.style.width = Math.min(pct, 100) + "%";
-  fill.classList.toggle("over", Boolean(planned) && tracked > planned);
-  document.getElementById("pl-real-value").textContent =
-    asDuration(tracked) + (capacity ? " · " + pct + " %" : "");
+  block.realRow.hidden = false;
+  const reference = capacity || planned || 0;
+  const pct = loadPct(tracked, reference);
+  block.realFill.style.width = Math.min(pct, 100) + "%";
+  block.realFill.classList.toggle("over", Boolean(planned) && tracked > planned);
+  block.realValue.textContent = asDuration(tracked) + (reference ? " · " + pct + " %" : "");
 }
 
 /* ---------- Cloture de journee et note du matin (lot 8) ---------- */

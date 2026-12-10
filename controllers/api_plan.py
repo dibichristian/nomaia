@@ -19,6 +19,7 @@ PLAN_SETTINGS = (
     "work_end",
     "lunch_start",
     "lunch_end",
+    "work_breaks",
     "plan_buffer_pct",
     "plan_horizon_days",
 )
@@ -26,7 +27,11 @@ PLAN_SETTINGS = (
 
 @api_plan_bp.get("/plan")
 def get_plan():
-    """Retourne le plan d'une journee (par defaut aujourd'hui)."""
+    """Retourne le plan d'une journee (par defaut aujourd'hui) dans l'espace affiche.
+
+    Pro ou Perso : le plan de cet espace. Tout : le plan pro, avec le plan
+    perso a part sous la cle 'perso' ; les deux ne sont jamais fusionnes.
+    """
     raw_day = request.args.get("date")
     if raw_day:
         try:
@@ -36,32 +41,42 @@ def get_plan():
     else:
         day = date.today()
 
+    settings = {key: setting.get(key) for key in PLAN_SETTINGS}
+    espace = space_model.scope()
+
     # Jour ecoule : on ne planifie pas le passe, on montre ce qui a ete fait
     # et ce qu'on a pu oublier de cocher.
     if day < date.today():
         review = planner.day_review(day)
-        review["settings"] = {key: setting.get(key) for key in PLAN_SETTINGS}
-        review.update(_real_load(day))
+        review["settings"] = settings
+        review["space"] = espace
+        review.update(_real_load(day, espace))
         return jsonify(_in_scope(review))
 
-    plan = planner.build_plan(day)
-    plan["settings"] = {key: setting.get(key) for key in PLAN_SETTINGS}
+    plans = planner.build_plans(day)
+    is_today = day == date.today()
+    if is_today:
+        # Trace du prevu : sans elle, l'historique perdrait la charge du jour.
+        plan_history.record_today(plans)
+        done = planner.done_today(day)
+    for nom, plan in plans.items():
+        plan["settings"] = settings
+        if is_today:
+            # Travail deja fait, affiche sur demande dans le fil.
+            plan["done_today"] = [task for task in done if task.get("space") == nom]
+            plan["tracked_day_min"] = plan_history.tracked_on(day, nom)
+
+    principal = plans[espace or planner.PRO]
     # Les echeances en danger ne valent que vues d'aujourd'hui : le temps
     # libre se compte a partir de maintenant.
-    plan["risks"] = (
+    principal["risks"] = (
         foresight.deadlines_at_risk()
-        if day == date.today() and setting.get("foresight_enabled") == "1"
+        if is_today and setting.get("foresight_enabled") == "1"
         else []
     )
-    # Travail deja fait, affiche sur demande dans le fil : aujourd'hui seulement
-    # (le passe a sa propre vue, le futur n'a rien de fait).
-    if day == date.today():
-        plan["done_today"] = planner.done_today(day)
-        # Trace du planifie : sans elle, l'historique perdrait la charge du jour.
-        plan_history.record_today(plan, plan["done_today"])
-        plan["tracked_day_min"] = plan_history.tracked_on(day)
-    return jsonify(_in_scope(plan))
-
+    if espace is None:
+        principal["perso"] = _mask_events(plans[planner.PERSO], planner.PERSO)
+    return jsonify(_mask_events(principal, espace))
 
 
 @api_plan_bp.get("/day/progress")
@@ -74,64 +89,76 @@ def get_day_progress():
         return jsonify({"error": "Date attendue au format AAAA-MM-JJ."}), 400
     return jsonify(planner.day_progress(day, space_model.scope()))
 
+
 def _masked_label(value):
-    """Libelle d'un creneau de l'autre espace : le temps est pris, le detail cache."""
+    """Libelle d'un rendez-vous de l'autre espace : le temps est pris, le detail cache."""
     return "Occupé · " + space_model.LABELS.get(value, value)
 
 
-def _in_scope(plan):
-    """Montre un plan calcule sur les deux espaces dans le perimetre choisi.
+def _mask_events(plan, espace):
+    """Cache le detail des rendez-vous de l'autre espace montres dans un plan.
 
-    Le plan est construit sur tout (le temps est le meme pour les deux espaces) ;
-    ici, les creneaux et rendez-vous de l'autre espace gardent leur place mais
-    perdent leur detail (`masked`), et les listes de taches (debordement, fait,
-    oublie d'un jour passe) ne montrent que l'espace visible. La charge et la
-    capacite restent globales : le temps est le meme pour les deux espaces.
+    Un rendez-vous perso pendant les heures de travail reste dans le plan pro
+    (il explique une capacite reduite), sans titre ni lieu.
     """
-    espace = space_model.scope()
     if espace is None:
         return plan
-    visible = lambda item: space_model.visible(item.get("space"), espace)  # noqa: E731
-
-    creneaux = []
-    for slot in plan.get("slots", []):
-        tache = slot["task"]
-        if visible(tache):
-            creneaux.append(slot)
-            continue
-        creneaux.append({
-            **{cle: slot[cle] for cle in ("start", "end", "duration_min") if cle in slot},
-            "masked": True,
-            "task": {"id": None, "title": _masked_label(tache.get("space")), "priority": 4,
-                     "space": tache.get("space"), "estimate_min": tache.get("estimate_min")},
-        })
-    plan["slots"] = creneaux
     plan["events"] = [
-        item if visible(item) else {
+        item if item.get("space") == espace else {
             **{cle: item[cle] for cle in ("starts_at", "ends_at", "kind") if cle in item},
             "id": None, "title": _masked_label(item.get("space")), "space": item.get("space"),
             "masked": True, "location": None, "project_name": None,
         }
         for item in plan.get("events", [])
     ]
-    for cle in ("overflow", "done_today", "done", "open"):
-        # Listes de taches : plan du jour (debordement, fait) et jour passe (fait, oublie).
-        if cle in plan:
-            plan[cle] = [tache for tache in plan[cle] if visible(tache)]
     return plan
 
 
-def _real_load(day):
-    """Temps reel d'un jour passe et capacite de reference pour la barre de charge.
+def _in_scope(review):
+    """Montre la revue d'un jour passe dans le perimetre choisi.
 
-    La capacite vient de la trace du plan si elle existe, sinon elle est
-    recalculee avec les horaires et l'agenda actuels.
+    Les listes de taches (fait, oublie) ne montrent que l'espace visible ;
+    les rendez-vous de l'autre espace perdent leur detail.
+    """
+    espace = space_model.scope()
+    if espace is None:
+        return review
+    for cle in ("done", "open"):
+        if cle in review:
+            review[cle] = [tache for tache in review[cle] if space_model.visible(tache.get("space"), espace)]
+    # Totaux recalcules sur la liste visible : sinon ils porteraient l'autre espace.
+    review["done_min"] = sum(int(tache.get("estimate_min") or 0) for tache in review.get("done", []))
+    review["tracked_min"] = sum(int(tache.get("tracked_min") or 0) for tache in review.get("done", []))
+    return _mask_events(review, espace)
+
+
+def _real_load(day, espace):
+    """Temps reel d'un jour passe et prevu note ce jour-la, dans l'espace affiche.
+
+    La capacite (heures de travail) vient de la trace du plan si elle existe,
+    sinon elle est recalculee avec les horaires et l'agenda actuels. Vue
+    « Tout » : le prevu est aussi donne par espace (planned_by_space).
     """
     record = plan_day_model.between(day.isoformat(), day.isoformat()).get(day.isoformat())
+    # Vue « Tout » : la barre de charge est celle du pro (capacite = heures de
+    # travail) ; le perso se lit a part dans planned_by_space.
+    barre = espace or planner.PRO
+    planned = None
+    if record:
+        planned = record.get(f"planned_{barre}_min")
+        if planned is None and espace is None:
+            planned = record["planned_min"]  # jour note avant le detail par espace
     return {
-        "tracked_day_min": plan_history.tracked_on(day),
-        "planned_day_min": record["planned_min"] if record else None,
-        "day_capacity_min": record["capacity_min"] if record else planner.free_minutes(day),
+        "tracked_day_min": plan_history.tracked_on(day, barre),
+        "planned_day_min": planned,
+        "planned_by_space": {
+            nom: record.get(f"planned_{nom}_min") for nom in space_model.SPACES
+        } if record else None,
+        "tracked_by_space": {nom: plan_history.tracked_on(day, nom) for nom in space_model.SPACES},
+        "day_capacity_min": (
+            (record["capacity_min"] if record else planner.free_minutes(day))
+            if espace != planner.PERSO else (record or {}).get("capacity_perso_min")
+        ),
     }
 
 
@@ -139,6 +166,15 @@ def _real_load(day):
 def handle_validation_error(error):
     """Transforme une erreur de validation en reponse HTTP 400."""
     return jsonify({"error": str(error)}), 400
+
+
+def _plan_space(value):
+    """Espace du plan vise par un reordonnancement : celui envoye, sinon le perimetre.
+
+    Sans espace, tout l'epinglage du jour serait remplace, plan de l'autre
+    espace compris.
+    """
+    return value if value in space_model.SPACES else space_model.scope()
 
 
 def _plan_day(payload):
@@ -153,14 +189,14 @@ def set_order():
     ids = payload.get("task_ids")
     if not isinstance(ids, list):
         return jsonify({"error": "Liste ordonnee attendue (task_ids)."}), 400
-    return jsonify({"pinned": task_model.pin_tasks(_plan_day(payload), ids)})
+    return jsonify({"pinned": task_model.pin_tasks(_plan_day(payload), ids, _plan_space(payload.get("space")))})
 
 
 @api_plan_bp.delete("/plan/order")
 def reset_order():
     """Rend tout le jour au classement automatique."""
     jour = request.args.get("date") or date.today().isoformat()
-    return jsonify({"pinned": task_model.pin_tasks(jour, [])})
+    return jsonify({"pinned": task_model.pin_tasks(jour, [], _plan_space(request.args.get("space")))})
 
 
 @api_plan_bp.post("/plan/pin/<int:task_id>")
@@ -202,7 +238,12 @@ def update_settings():
         if key not in PLAN_SETTINGS:
             return jsonify({"error": f"Reglage inconnu : {key}"}), 400
 
-        if key.endswith(("_start", "_end")):
+        if key == "work_breaks":
+            try:
+                value = planner.normalize_breaks(value)
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
+        elif key.endswith(("_start", "_end")):
             try:
                 datetime.strptime(str(value), "%H:%M")
             except ValueError:
@@ -266,7 +307,7 @@ def get_plan_kpi(kind):
         day = datetime.strptime(raw_day, "%Y-%m-%d").date() if raw_day else date.today()
     except ValueError:
         return jsonify({"error": "Date attendue au format AAAA-MM-JJ."}), 400
-    return jsonify({"kind": kind, "day": day.isoformat(), **plan_kpis.detail(kind, day)})
+    return jsonify({"kind": kind, "day": day.isoformat(), **plan_kpis.detail(kind, day, space_model.scope())})
 
 
 @api_plan_bp.get("/notifications")

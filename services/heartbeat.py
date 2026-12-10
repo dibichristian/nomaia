@@ -114,7 +114,7 @@ def morning_brief(day=None):
     lignes = [f"Plan du jour - {_long_date(day)}"]
     lignes.append(
         f"Charge {plan['load_pct']} % "
-        f"({_duration(plan['planned_min'])} sur {_duration(plan['capacity_min'])})"
+        f"({_duration(plan['forecast_min'])} prevues sur {_duration(plan['capacity_min'])})"
     )
 
     # Le temps deja pris est annonce a part : une capacite reduite sans
@@ -133,6 +133,8 @@ def morning_brief(day=None):
     for entree in fil[:MAX_SLOTS_SHOWN]:
         if entree["kind"] == "event":
             evenement = entree["event"]
+            if evenement.get("state"):
+                continue
             lieu = f" - {evenement['location']}" if evenement.get("location") else ""
             marque = "Perso" if evenement["kind"] == "personal" else "RDV"
             lignes.append(
@@ -142,7 +144,7 @@ def morning_brief(day=None):
 
         tache = entree["task"]
         lignes.append(
-            f"{entree['start']} P{tache['priority']} {tache['title']}"
+            f"{entree['start'] or 'Ne tient plus'} P{tache['priority']} {tache['title']}"
             f" ({_duration(entree['duration_min'])})"
         )
 
@@ -153,6 +155,14 @@ def morning_brief(day=None):
     if plan["overflow"]:
         lignes.append("")
         lignes.append(f"Ne rentre pas dans la journee : {len(plan['overflow'])} tache(s).")
+
+    # Le perso a son propre plan : annonce a part, jamais additionne au pro.
+    perso = planner.build_plan(day, planner.PERSO)
+    if perso["slots"]:
+        lignes.append("")
+        lignes.append(
+            f"Perso : {len(perso['slots'])} tache(s), {_duration(perso['planned_min'])} prevues."
+        )
 
     lignes.extend(risk_block(risques))
 
@@ -596,8 +606,9 @@ class Heartbeat:
 
         dernier = plancher
         for evenement in occurrences:
-            if evenement["kind"] == "absence":
-                # Une absence n'est pas un rendez-vous : rien a rappeler.
+            if evenement["kind"] == "absence" or evenement.get("state"):
+                # Une absence n'est pas un rendez-vous ; un rendez-vous deja
+                # marque (fait, passe, reporte) n'a plus a etre rappele.
                 continue
             self._deliver("rappel", reminder_text(evenement))
             debut = datetime.strptime(evenement["starts_at"], "%Y-%m-%d %H:%M")

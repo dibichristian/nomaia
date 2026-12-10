@@ -30,7 +30,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-#pl-load-text { color: var(--text); }
+.plan-load-main { color: var(--text); }
+
+/* Vue « Tout » : deux plans l'un sous l'autre, chacun avec son titre. */
+.plan-block-title {
+  margin: 4px 0 10px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.plan-block-perso { margin-top: 22px; }
+
+/* Reste planifie qui ne tient plus d'ici la fin de journee. */
+.plan-behind {
+  margin: 10px 0 0;
+  color: var(--p2-text);
+  font-size: 12.5px;
+}
+
+.plan-slot.is-behind .slot-time strong { color: var(--p2-text); }
+.plan-slot.is-behind { border-style: dashed; }
+
+/* Indicateur a deux valeurs (vue « Tout ») : pro et perso cote a cote, jamais additionnes. */
+.kpi-split { display: flex; flex-direction: column; gap: 2px; font-size: .62em; line-height: 1.25; }
+.kpi-split span { display: flex; align-items: baseline; gap: 6px; }
+.kpi-split em { color: var(--text-dim); font-style: normal; font-size: .7em; font-weight: 600; min-width: 3.2em; }
 
 .plan-agenda { color: var(--text-dim); }
 
@@ -493,3 +519,12 @@ button.kd-title:focus-visible { outline: 2px solid var(--accent); outline-offset
   .slot-prio { display: none; }
   .slot-tags { grid-column: 1 / -1; }
 }
+
+/* Rendez-vous marque : fait, passe ou reporte. Il reste lisible, en retrait. */
+.slot.event.is-done .slot-title,
+.slot.event.is-skipped .slot-title,
+.slot.event.is-postponed .slot-title { color: var(--text-dim); }
+.slot.event.is-skipped .slot-title,
+.slot.event.is-postponed .slot-title { text-decoration: line-through; }
+.slot.event .ev-state { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.slot.event .ev-state-btn { min-height: 30px; padding: 0 10px; font-size: 12.5px; }

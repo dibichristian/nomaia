@@ -172,6 +172,19 @@ CREATE TABLE IF NOT EXISTS event_exception (
     PRIMARY KEY (event_id, day)
 );
 
+-- Etat d'une occurrence de rendez-vous : faite, passee (sautee) ou reportee.
+-- Cle stable : 'ext:<source>:<uid>' pour un evenement importe (la synchro
+-- le supprime et le recree avec un nouvel id), 'loc:<id>' sinon.
+-- moved_event_id : rendez-vous cree a la nouvelle date d'un report.
+CREATE TABLE IF NOT EXISTS event_occurrence_state (
+    event_key      TEXT    NOT NULL,
+    day            TEXT    NOT NULL,
+    status         TEXT    NOT NULL,
+    moved_event_id INTEGER REFERENCES event(id) ON DELETE SET NULL,
+    updated_at     TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (event_key, day)
+);
+
 -- Journees entieres non travaillees : conges et feries. Distinct de 'event' :
 -- une plage de plusieurs jours n'a ni heure ni repetition, et casserait le
 -- filtre sur starts_at comme le plafond de 24 h des evenements.
@@ -532,6 +545,9 @@ MIGRATIONS = (
     # les jours notes avant : seul le total est alors connu.
     ("plan_day", "planned_pro_min", "INTEGER"),
     ("plan_day", "planned_perso_min", "INTEGER"),
+    # Capacite de la fenetre perso (horaires perso actives) ; capacity_min
+    # reste la capacite de travail (pro). NULL : pas d'horaires perso.
+    ("plan_day", "capacity_perso_min", "INTEGER"),
     # Mail Outlook : fil de discussion (mail_thread.thread_key) et nature du
     # mail ('request', 'minutes', 'note', 'info') ; NULL pour les autres sources.
     ("capture", "thread_key", "TEXT"),
