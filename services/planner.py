@@ -116,6 +116,21 @@ def perso_hours_enabled():
     return setting.get("perso_hours_enabled") == "1"
 
 
+def capacity(day, space=PRO):
+    """Minutes de travail d'un jour dans un espace, agenda deduit.
+
+    :param day: date examinee
+    :param space: 'pro' ou 'perso'
+    :return: minutes (0 un jour sans fenetre pro), ou None en perso sans horaires
+    """
+    if space == PERSO and not perso_hours_enabled():
+        return None
+    free_windows, _busy = _free_windows(day, space)
+    if space == PERSO and not free_windows:
+        return None
+    return _total(free_windows)
+
+
 def _perso_windows(day, working):
     """Fenetre reservee aux taches perso, ou aucune si l'option est coupee."""
     if not perso_hours_enabled():

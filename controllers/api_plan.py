@@ -81,13 +81,13 @@ def get_plan():
 
 @api_plan_bp.get("/day/progress")
 def get_day_progress():
-    """Avancement d'un jour (?date=, defaut aujourd'hui) dans l'espace affiche : l'anneau du logo."""
+    """Anneau du logo : temps suivi / capacite d'un jour (?date=, defaut aujourd'hui) dans l'espace affiche."""
     raw_day = request.args.get("date")
     try:
         day = datetime.strptime(raw_day, "%Y-%m-%d").date() if raw_day else None
     except ValueError:
         return jsonify({"error": "Date attendue au format AAAA-MM-JJ."}), 400
-    return jsonify(planner.day_progress(day, space_model.scope()))
+    return jsonify(plan_history.ring_progress(day, space_model.scope()))
 
 
 def _masked_label(value):
