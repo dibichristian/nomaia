@@ -575,7 +575,8 @@
 
   /* ---------- Logo vivant ---------- */
 
-  /* L'anneau du « o » montre l'avancement du jour (/api/day/progress), dans
+  /* L'anneau du « o » montre l'avancement du jour (/api/day/progress : temps
+   * suivi rapporte aux heures de travail ; fait / prevu sans horaires), dans
    * l'espace affiche (Tout / Pro / Perso : chiffre et degrade de l'espace).
    * Sur la page Plan, il suit le jour affiche (evenement nomaia:plan-day de
    * plan.js) : on y relit la progression d'hier. Il part de zero et se
@@ -595,6 +596,11 @@
     const day = ringDay
       ? new Date(data.date + "T00:00:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })
       : "";
+    if (data.mode === "time") {
+      return prefix + (day ? day + " : " : "Aujourd'hui : ")
+        + (J.formatDuration(data.tracked_min) || "0 min") + " suivies sur "
+        + J.formatDuration(data.capacity_min) + " de travail (" + data.pct + " %)";
+    }
     if (data.pct === null) return (day || "Ce jour") + " : pas de plan noté";
     const scope = data.space && !data.by_space ? " (tous espaces, détail non noté)" : "";
     return prefix + (day ? day + " : journée faite à " : "Journée faite à ") + data.pct + " %" + scope;

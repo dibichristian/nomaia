@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from models import get_db
 from models import plan_day as plan_day_model
 from models import session as session_model
+from models import space as space_model
 from services import planner, workdays
 
 # Au-dela, une periode libre est ramenee a ses derniers jours (un an).
@@ -53,6 +54,56 @@ def tracked_by_day(start_day, end_day, space=None):
 def tracked_on(day, space=None):
     """Minutes suivies un jour donne, session en cours comprise si c'est aujourd'hui."""
     return tracked_by_day(day, day, space).get(day.isoformat(), 0)
+
+
+def ring_progress(day=None, space=None):
+    """Avancement d'un jour pour l'anneau du logo : temps suivi / capacite.
+
+    Seuls comptent les espaces a horaires (pro, perso si ses horaires sont
+    actives) : le temps suivi sur leurs taches, rapporte a leurs heures de
+    travail agenda deduit. Cloturer des taches sans y passer de temps ne
+    remplit donc pas l'anneau. Sans capacite (perso sans horaires, jour de
+    repos), repli sur planner.day_progress (fait / prevu).
+
+    :param day: date examinee (defaut : aujourd'hui)
+    :param space: 'pro', 'perso', ou None pour les deux espaces
+    :return: {date, space, by_space, mode ('time'), pct (0-100), tracked_min,
+        capacity_min}, ou le retour de planner.day_progress avec mode 'plan'
+    """
+    today = date.today()
+    day = day or today
+    key = day.isoformat()
+    record = plan_day_model.between(key, key).get(key) if day < today else None
+    tracked_min = capacity_min = 0
+    for espace in ([space] if space else space_model.SPACES):
+        capacite = _capacity_on(day, espace, record)
+        if capacite:
+            capacity_min += capacite
+            tracked_min += tracked_on(day, espace)
+    if not capacity_min:
+        result = planner.day_progress(day, space)
+        result["mode"] = "plan"
+        return result
+    return {
+        "date": key,
+        "space": space,
+        "by_space": True,
+        "mode": "time",
+        "pct": min(100, round(tracked_min / capacity_min * 100)),
+        "tracked_min": tracked_min,
+        "capacity_min": capacity_min,
+    }
+
+
+def _capacity_on(day, space, record):
+    """Capacite d'un espace un jour donne : celle notee ce jour-la, sinon recalculee.
+
+    Un jour note fait foi, vide compris (perso sans horaires ce jour-la) : les
+    reglages actuels ne le refont pas.
+    """
+    if record is not None:
+        return record.get("capacity_min" if space == planner.PRO else "capacity_perso_min")
+    return planner.capacity(day, space)
 
 
 def record_today(plans):
