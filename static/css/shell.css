@@ -151,6 +151,11 @@ a { color: var(--accent-text); }
 .brand-live.is-bump .logo-mark,
 .brand-live.is-bump .logo .o { animation: anneau-bump 0.45s var(--ease-spring); transform-box: fill-box; transform-origin: center; }
 @keyframes anneau-bump { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.18); } }
+/* Une animation CSS de transform remplace l'attribut SVG rotate(-90) de
+   l'anneau : sans rotation reprise ici, le remplissage repartait de 3 h au
+   lieu de midi pendant le rebond. */
+.brand-live.is-bump .logo .logo-ring { animation-name: anneau-bump-ring; }
+@keyframes anneau-bump-ring { 0%, 100% { transform: rotate(-90deg) scale(1); } 40% { transform: rotate(-90deg) scale(1.18); } }
 
 /* Point du « i » : halo qui respire tant qu'une notification attend. */
 .brand-live.is-alert .logo-dot { animation: point-alerte 1.8s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }

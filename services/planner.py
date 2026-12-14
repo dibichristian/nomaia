@@ -249,7 +249,7 @@ def reserved_duration(task):
     return padded_duration(task)
 
 
-def free_slots(day=None, min_minutes=30):
+def free_slots(day=None, min_minutes=30, space=PRO):
     """Retourne les trous exploitables d'une journee de travail, agenda deduit.
 
     Repond a la question « quand suis-je libre ? » sans rien planifier : ce
@@ -257,10 +257,11 @@ def free_slots(day=None, min_minutes=30):
 
     :param day: journee a examiner (defaut : aujourd'hui)
     :param min_minutes: duree en dessous de laquelle un trou est ignore
+    :param space: espace dont on lit les fenetres (pro par defaut)
     :return: liste de {'start', 'end', 'duration_min', 'window'}
     """
     day = day or date.today()
-    fenetres, _ = _free_windows(day, PRO)
+    fenetres, _ = _free_windows(day, space)
 
     creneaux = []
     for debut, fin, etiquette in fenetres:

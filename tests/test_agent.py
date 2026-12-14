@@ -551,4 +551,10 @@ class ServeurMcpNotesTest(NomaiaTestCase):
         self.assertIn("SEULEMENT quand l'utilisateur le demande", self.mcp.INSTRUCTIONS)
         noms = {outil["name"] for outil in self.mcp.TOOLS}
         self.assertTrue({"nomaia_create_note", "nomaia_update_minutes"} <= noms)
-        self.assertFalse({nom for nom in noms if "delete" in nom})
+        # Notes et comptes rendus entiers ne se suppriment que dans l'interface ;
+        # les suppressions ouvertes aux sessions exigent une demande explicite.
+        self.assertFalse({nom for nom in noms if "delete" in nom and ("note" in nom or "minutes" in nom)})
+        for outil in self.mcp.TOOLS:
+            if "delete" in outil["name"]:
+                self.assertIn("irreversible", outil["description"])
+        self.assertIn("SEULEMENT a la demande explicite", self.mcp.INSTRUCTIONS)
