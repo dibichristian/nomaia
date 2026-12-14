@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "nomaia"
-SERVER_VERSION = "1.10.0"
+SERVER_VERSION = "1.11.0"
 
 # Versions du protocole comprises. Celle demandee par le client est reprise si
 # elle figure ici, sinon la plus recente est proposee.
@@ -44,6 +44,7 @@ Quand cette session fait un VRAI travail (code ecrit ou corrige, analyse livree,
 4. Un bug remonte par le client est une tache kind=anomaly (gravite, module) ; un fichier ou un PV attendu du client est une tache kind=deliverable. Une decision actee, un changement de perimetre ou une dependance va au registre du projet (nomaia_add_record).
 5. Interlocuteurs : une demande faite par un client ou un collegue est une tache pour lui (person = son nom) ; ce que l'utilisateur attend de quelqu'un (fichier, validation, acces, reponse) est une attente (nomaia_add_waiting), suivie par les relances ; une attente satisfaite se clot (nomaia_resolve_waiting). Un contact nouveau ou une coordonnee apprise en cours de travail va dans sa fiche (nomaia_save_person).
 6. Point d'avancement d'un projet (mail de suivi, flash report, compte rendu de comite) : lis la fiche (nomaia_get_project), puis reporte-le dans NOMAIA : meteo, point d'attention et mise en production visee (nomaia_update_project), etapes (nomaia_update_phase), actions a faire de notre cote (taches) ou du cote client (side=client), elements attendus du client (nomaia_add_waiting), decisions (nomaia_add_record).
+7. Si un outil NOMAIA echoue de facon inattendue ou se comporte mal, ou si une amelioration de NOMAIA serait utile, signale-le une fois (nomaia_report_feedback).
 {time_rule}
 
 Notes de la base de connaissances et comptes rendus : cree-les ou modifie-les (nomaia_create_note, nomaia_update_note, nomaia_create_minutes, nomaia_update_minutes) SEULEMENT quand l'utilisateur le demande. Avant d'en creer un, cherche s'il existe deja (nomaia_search) et complete-le plutot que d'ouvrir un doublon.
@@ -767,6 +768,37 @@ TOOLS = [
             "required": ["task_id"],
         },
     },
+    {
+        "name": "nomaia_report_feedback",
+        "description": (
+            "Signale au journal de NOMAIA un bug de NOMAIA lui-meme (outil qui echoue, donnee incoherente,"
+            " comportement inattendu) ou une suggestion d'amelioration. Une fois par sujet ; pas pour les"
+            " bugs des projets de l'utilisateur (ceux-la sont des taches kind=anomaly)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["bug", "suggestion"]},
+                "title": {"type": "string", "description": "resume en une phrase, 200 caracteres max"},
+                "detail": {"type": "string", "description": "contexte : outil appele, arguments, message recu, attendu"},
+            },
+            "required": ["kind", "title"],
+        },
+    },
+    {
+        "name": "nomaia_list_feedback",
+        "description": (
+            "Journal des retours de NOMAIA : erreurs techniques captees (trace dans detail, occurrences),"
+            " bugs et suggestions signales. Utile pour corriger NOMAIA."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["error", "bug", "suggestion"]},
+                "status": {"type": "string", "enum": ["open", "done", "ignored", "all"], "description": "defaut open"},
+            },
+        },
+    },
 ]
 
 
@@ -926,6 +958,10 @@ def run_tool(name, arguments):
         return call_nomaia("POST", f"/tasks/{keep_id}/merge", payload=args)
     if name == "nomaia_delete_task":
         return call_nomaia("DELETE", f"/tasks/{int(args['task_id'])}")
+    if name == "nomaia_report_feedback":
+        return call_nomaia("POST", "/feedback", payload=args)
+    if name == "nomaia_list_feedback":
+        return call_nomaia("GET", "/feedback", query={"kind": args.get("kind"), "status": args.get("status")})
     raise KeyError(name)
 
 

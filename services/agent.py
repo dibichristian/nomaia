@@ -18,6 +18,7 @@ from models import get_db, journal, knowledge, setting
 from models import minutes as minutes_model
 from models import day_off as day_off_model
 from models import event as event_model
+from models import feedback as feedback_model
 from models import person as person_model
 from models import phase as phase_model
 from models import project as project_model
@@ -1484,3 +1485,38 @@ def delete_day_off(day_off_id):
     meme cote pro et cote perso, chaque cle les voit donc tous.
     """
     return _run_tool("delete_day_off", day_off_id=day_off_id)
+
+
+# ---------------------------------------------------------------- Journal des retours
+
+FEEDBACK_SHOWN = 50
+
+
+def report_feedback(kind, title, detail=None):
+    """Signale un bug ou une suggestion sur NOMAIA, dans l'espace de la cle.
+
+    :param kind: 'bug' ou 'suggestion'
+    :return: {'entry': entree creee}
+    """
+    try:
+        entree = feedback_model.create(
+            {"kind": kind, "title": _text(title, "title"), "detail": _text(detail, "detail")},
+            source="claude", space=_space(),
+        )
+    except feedback_model.FeedbackError as error:
+        raise AgentError(str(error))
+    return {"entry": {key: entree.get(key) for key in ("id", "kind", "title", "status")}}
+
+
+def list_feedback(kind=None, status="open"):
+    """Entrees du journal (erreurs techniques comprises, trace dans detail), la plus recente d'abord."""
+    statut = (status or "open").strip().lower()
+    try:
+        entrees = feedback_model.list_feedback(
+            kind=kind or None, status=None if statut == "all" else statut, limit=FEEDBACK_SHOWN,
+        )
+    except feedback_model.FeedbackError as error:
+        raise AgentError(str(error))
+    champs = ("id", "kind", "source", "title", "detail", "context", "occurrences", "status",
+              "first_seen", "last_seen", "task_id")
+    return {"entries": [{key: entree.get(key) for key in champs} for entree in entrees]}

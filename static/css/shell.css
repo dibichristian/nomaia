@@ -619,6 +619,8 @@ a { color: var(--accent-text); }
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
+  /* Pas la place dans l'en-tete : sur telephone, « Signaler » est sur la page Journal. */
+  #report-open { display: none; }
 }
 
 /* --- Page d'acces refuse (hors gabarit) ------------------------------------- */

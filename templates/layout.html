@@ -20,6 +20,7 @@
   ]},
   {"title": "Assistant", "items": [
     {"endpoint": "main.chat", "active": ("main.chat",), "label": "Conversation", "short": "Chat", "icon": "chat", "primary": True},
+    {"endpoint": "main.feedback_journal", "active": ("main.feedback_journal",), "label": "Journal", "short": "Journal", "icon": "journal", "primary": False},
     {"endpoint": "main.configuration", "active": ("main.configuration",), "label": "Configuration", "short": "Config", "icon": "config", "primary": False},
   ]},
 ] -%}
@@ -47,6 +48,7 @@
   {%- elif name == "config" %}<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>
   {%- elif name == "notes" %}<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
   {%- elif name == "minutes" %}<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/>
+  {%- elif name == "journal" %}<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>
   {%- elif name == "search" %}<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
   {%- elif name == "sun" %}<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
   {%- elif name == "moon" %}<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
@@ -179,6 +181,10 @@
               <ul class="notif-list" id="notif-list"></ul>
             </div>
           </div>
+          <button type="button" class="btn-square" id="report-open" aria-label="Signaler un bug ou une suggestion"
+                  title="Signaler un bug ou une suggestion" aria-haspopup="dialog" aria-controls="report-modal">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></svg>
+          </button>
           <button type="button" class="btn-square theme-toggle" id="theme-toggle" aria-label="Changer de thème">
             <span class="icon-moon">{{ nav_icon('moon') }}</span>
             <span class="icon-sun">{{ nav_icon('sun') }}</span>
@@ -242,6 +248,27 @@
     </div>
   </dialog>
 
+  <!-- Bouton « Signaler » de l'en-tete : bug ou suggestion vers le journal (static/js/feedback.js). -->
+  <dialog class="modal" id="report-modal" aria-labelledby="report-title">
+    <form id="report-form" autocomplete="off">
+      <h2 id="report-title">Signaler</h2>
+      <p class="error-box" id="report-error" hidden></p>
+      <label for="report-kind">Nature</label>
+      <select id="report-kind">
+        <option value="bug">Bug : quelque chose ne marche pas</option>
+        <option value="suggestion">Suggestion : une idée d'amélioration</option>
+      </select>
+      <label for="report-text-title">Résumé</label>
+      <input type="text" id="report-text-title" maxlength="200" required placeholder="Le bouton Valider ne répond pas">
+      <label for="report-detail">Détail (facultatif)</label>
+      <textarea id="report-detail" rows="4" maxlength="8000" placeholder="Ce que tu faisais, ce qui était attendu…"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="report-cancel">Annuler</button>
+        <button type="submit" class="btn-primary" id="report-save">Envoyer au journal</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   {#- Pages connues de la palette, generees depuis le menu : une page ajoutee
@@ -252,6 +279,7 @@
   {%- endfor -%}{%- endfor %}
   <script id="cmdk-pages" type="application/json">{{ pages.list | tojson }}</script>
   <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/feedback.js') }}"></script>
   <script src="{{ url_for('static', filename='js/engine.js') }}"></script>
   <script src="{{ url_for('static', filename='js/nav.js') }}"></script>
   <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
