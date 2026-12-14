@@ -1,13 +1,14 @@
 """Notifications de l'en-tete (cloche) : ce qui merite un coup d'oeil maintenant.
 
 Reunions qui commencent bientot, echeances du jour, taches en retard,
-entrees a traiter, relances depassees. Lu a la demande, rien n'est
+entrees a traiter, relances depassees, erreurs recentes du journal. Lu a la demande, rien n'est
 stocke : la cloche reflete l'etat present (Telegram garde ses propres envois).
 """
 from datetime import date, datetime, timedelta
 
 from models import capture as capture_model
 from models import event as event_model
+from models import feedback as feedback_model
 from models import get_db
 from models import person as person_model
 
@@ -52,6 +53,10 @@ def current(now=None):
     pending = capture_model.count_open_captures()
     if pending:
         items.append({"level": "info", "text": f"{pending} entrée{'s' if pending > 1 else ''} à traiter", "url": "/"})
+    errors = feedback_model.recent_errors()
+    if errors:
+        items.append({"level": "danger", "text": f"{errors} erreur{'s' if errors > 1 else ''} au journal",
+                      "url": "/journal"})
     order = {"danger": 0, "warn": 1, "info": 2}
     items.sort(key=lambda item: order[item["level"]])
     return items

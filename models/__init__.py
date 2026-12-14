@@ -433,6 +433,32 @@ CREATE INDEX IF NOT EXISTS idx_review_period   ON review(period_start);
 CREATE INDEX IF NOT EXISTS idx_usage_date      ON usage(created_at);
 CREATE INDEX IF NOT EXISTS idx_phase_project   ON project_phase(project_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_mail_thread_conv ON mail_thread(conversation_id);
+
+-- Journal des retours : erreurs captees (serveur, taches de fond, navigateur),
+-- bugs et suggestions signales par l'utilisateur ou une session Claude. Une
+-- erreur qui se repete incremente occurrences au lieu d'ajouter une ligne
+-- (meme empreinte). space NULL : erreur technique, visible des deux espaces.
+CREATE TABLE IF NOT EXISTS feedback (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT    NOT NULL,
+    source       TEXT    NOT NULL,
+    title        TEXT    NOT NULL,
+    detail       TEXT,
+    context      TEXT,
+    fingerprint  TEXT,
+    occurrences  INTEGER NOT NULL DEFAULT 1,
+    status       TEXT    NOT NULL DEFAULT 'open',
+    space        TEXT,
+    task_id      INTEGER REFERENCES task(id) ON DELETE SET NULL,
+    first_seen   TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    last_seen    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    resolved_at  TEXT
+);
+-- Une seule entree vivante (ouverte ou ignoree) par empreinte : deux ecrivains
+-- simultanes (requete et worker) ne peuvent pas creer de doublon.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_feedback_live ON feedback(fingerprint)
+    WHERE fingerprint IS NOT NULL AND status IN ('open', 'ignored');
+CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status, last_seen);
 """
 
 # Colonnes ajoutees apres la mise en service : appliquees par _migrate().

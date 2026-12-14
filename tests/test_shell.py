@@ -42,7 +42,7 @@ class CoquilleTest(NomaiaTestCase):
         pages = json.loads(bloc.group(1))
         self.assertEqual({p["url"] for p in pages},
                          {"/plan", "/taches", "/agenda", "/", "/projets", "/bilan", "/contacts", "/notes",
-                          "/comptes-rendus", "/chat", "/config"})
+                          "/comptes-rendus", "/chat", "/journal", "/config"})
         self.assertTrue(all(p["label"] and p["group"] for p in pages))
 
     def test_theme_applique_avant_le_rendu(self):

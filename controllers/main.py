@@ -130,6 +130,12 @@ def knowledge(note_id=None):
     )
 
 
+@main_bp.route("/journal")
+def feedback_journal():
+    """Journal des retours : erreurs captees, bugs et suggestions."""
+    return render_template("journal.html", today=date.today().isoformat(), projects=_open_projects())
+
+
 @main_bp.route("/comptes-rendus")
 @main_bp.route("/comptes-rendus/<int:minutes_id>")
 def minutes(minutes_id=None):

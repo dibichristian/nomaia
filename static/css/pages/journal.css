@@ -1,0 +1,61 @@
+/* NOMAIA — journal des retours : erreurs, bugs et suggestions. */
+
+.jr-intro { margin: 6px 0 0; color: var(--text-dim); font-size: 13.5px; }
+
+.jr-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 16px;
+}
+
+.jr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.jr-count:not(:empty) { margin-left: 4px; font-variant-numeric: tabular-nums; opacity: 0.8; }
+
+.jr-list { display: flex; flex-direction: column; gap: 10px; }
+
+.jr-item.is-done,
+.jr-item.is-ignored { opacity: 0.72; }
+
+.jr-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+
+.jr-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 620;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.jr-occ {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--p1-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.jr-meta { margin: 6px 0 0; color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
+
+.jr-detail { margin-top: 8px; }
+.jr-detail summary { cursor: pointer; color: var(--text-dim); font-size: 12.5px; }
+.jr-detail pre {
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jr-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+.jr-modal-text { margin: 0; color: var(--text); overflow-wrap: anywhere; }

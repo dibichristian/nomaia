@@ -404,3 +404,16 @@ def update_minutes_item(item_id):
 def convert_minutes_item(item_id):
     """Action ou demande en tache, decision au registre."""
     return jsonify(agent.convert_minutes_item(item_id)), 201
+
+
+@api_agent_bp.get("/feedback")
+def list_feedback():
+    """Journal des retours : erreurs, bugs et suggestions."""
+    return jsonify(agent.list_feedback(request.args.get("kind"), request.args.get("status")))
+
+
+@api_agent_bp.post("/feedback")
+def report_feedback():
+    """Signale un bug ou une suggestion sur NOMAIA."""
+    data = _payload()
+    return jsonify(agent.report_feedback(data.get("kind"), data.get("title"), data.get("detail"))), 201

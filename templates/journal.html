@@ -1,0 +1,64 @@
+{% extends "layout.html" %}
+{% set page_styles = ["journal"] %}
+
+{% block title %}NOMAIA — Journal{% endblock %}
+
+{% block header_date %}<span id="header-date" data-today="{{ today }}"></span>{% endblock %}
+
+{% block content %}
+<div class="jr-root" id="jr-root">
+  <header class="page-head">
+    <div>
+      <p class="page-kicker">Assistant</p>
+      <h1 class="page-title">Journal</h1>
+      <p class="jr-intro">Erreurs captées automatiquement, bugs et suggestions signalés par toi ou par une session Claude.</p>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn-primary" id="jr-report">Signaler</button>
+    </div>
+  </header>
+
+  <div class="jr-filters" role="group" aria-label="Filtres du journal">
+    <div class="jr-chips" id="jr-kind" role="group" aria-label="Nature">
+      <button type="button" class="chip is-on" data-kind="" aria-pressed="true">Tout <span class="jr-count" data-count="all"></span></button>
+      <button type="button" class="chip" data-kind="error" aria-pressed="false">Erreurs <span class="jr-count" data-count="error"></span></button>
+      <button type="button" class="chip" data-kind="bug" aria-pressed="false">Bugs <span class="jr-count" data-count="bug"></span></button>
+      <button type="button" class="chip" data-kind="suggestion" aria-pressed="false">Suggestions <span class="jr-count" data-count="suggestion"></span></button>
+    </div>
+    <label class="sr-only" for="jr-status">Statut</label>
+    <select id="jr-status" class="jr-status">
+      <option value="open">Ouvertes</option>
+      <option value="done">Traitées</option>
+      <option value="ignored">Ignorées</option>
+      <option value="all">Toutes</option>
+    </select>
+  </div>
+
+  <div class="jr-list" id="jr-list" aria-live="polite">
+    <div class="skel skel-row"></div>
+    <div class="skel skel-row"></div>
+  </div>
+
+  <dialog class="modal" id="jr-task-modal" aria-labelledby="jr-task-title">
+    <form id="jr-task-form">
+      <h2 id="jr-task-title">Créer une tâche</h2>
+      <p class="jr-modal-text" id="jr-task-text"></p>
+      <label for="jr-task-project">Projet</label>
+      <select id="jr-task-project">
+        <option value="">Aucun projet</option>
+        {% for project in projects %}
+        <option value="{{ project.id }}"{% if project.name == "NOMAIA" %} selected{% endif %}>{{ project.name }}</option>
+        {% endfor %}
+      </select>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="jr-task-cancel">Annuler</button>
+        <button type="submit" class="btn-primary" id="jr-task-save">Créer la tâche</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/journal.js') }}"></script>
+{% endblock %}

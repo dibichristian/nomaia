@@ -11,6 +11,7 @@ from controllers.api_capture import api_capture_bp
 from controllers.api_chat import api_chat_bp
 from controllers.api_day_off import api_day_off_bp
 from controllers.api_event import api_event_bp
+from controllers.api_feedback import api_feedback_bp
 from controllers.api_knowledge import api_knowledge_bp
 from controllers.api_live import api_live_bp
 from controllers.api_mail import api_mail_bp
@@ -26,6 +27,7 @@ from controllers.api_task import api_task_bp
 from controllers.main import main_bp
 from controllers.security import attach_cookie, check_request_origin
 from models import backup_db, close_db, init_schema, setting, vacuum
+from services import feedback as feedback_service
 from services.extensions import load_extensions
 from services.heartbeat import Heartbeat
 from services.telegram import TelegramBridge
@@ -99,6 +101,10 @@ def create_app(start_worker=True):
         from models import attachment as attachment_model
 
         attachment_model.sweep_orphans()
+        # Journal des retours : entrees closes depuis longtemps effacees.
+        from models import feedback as feedback_model
+
+        feedback_model.purge()
         # Bases anterieures : les secrets encore en clair sont chiffres ici.
         encrypted = setting.encrypt_legacy_secrets()
         setting.ensure_access_key()
@@ -125,6 +131,10 @@ def create_app(start_worker=True):
             "space_colors": setting.space_colors(),
         }
 
+    # Journal des retours : erreurs journalisees et exceptions non gerees.
+    feedback_service.install_handler()
+    app.register_error_handler(Exception, feedback_service.handle_exception)
+
     # Controle d'acces et garde-fou CSRF, avant toute route.
     app.before_request(check_request_origin)
     app.after_request(attach_cookie)
@@ -149,6 +159,7 @@ def create_app(start_worker=True):
     app.register_blueprint(api_project_bp)
     app.register_blueprint(api_review_bp)
     app.register_blueprint(api_search_bp)
+    app.register_blueprint(api_feedback_bp)
     app.register_blueprint(api_settings_bp)
 
     # Extension locale facultative (paquet perso/) : apres les routes du
