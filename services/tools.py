@@ -738,6 +738,11 @@ def _find_duplicates(project=None, threshold=task_model.DUPLICATE_THRESHOLD):
     }
 
 
+def _plan_space():
+    """Espace dont on lit les horaires : perso seulement si le perimetre est perso."""
+    return planner.PERSO if space_model.scope() == planner.PERSO else planner.PRO
+
+
 def _get_plan(date=None):
     """Retourne le plan de la journee : creneaux places et reste a caser.
 
@@ -875,7 +880,7 @@ def _find_free_slots(date=None, min_minutes=30):
         min_minutes, "La duree minimale", minimum=5, maximum=EVENT_DURATION_MAX, default=30
     )
 
-    slots = planner.free_slots(day, min_minutes)
+    slots = planner.free_slots(day, min_minutes, _plan_space())
     return {
         "date": day.isoformat(),
         "count": len(slots),
@@ -977,7 +982,7 @@ def _get_risks():
 
     :return: {'count', 'risks': [{deadline, tasks, work_min, free_min, ...}]}
     """
-    risques = foresight.deadlines_at_risk()
+    risques = foresight.deadlines_at_risk(space=_plan_space())
     for risque in risques:
         for tache in risque["tasks"]:
             tache["title"] = _truncate(tache["title"])

@@ -62,7 +62,7 @@ def remaining_minutes(task):
     return max(reserve - passe, MIN_REMAINING_MIN)
 
 
-def deadlines_at_risk(now=None):
+def deadlines_at_risk(now=None, space=planner.PRO):
     """Retourne les echeances que le temps libre ne permet plus de tenir.
 
     Le calcul est cumule, echeance par echeance : deux taches de trois heures
@@ -71,6 +71,8 @@ def deadlines_at_risk(now=None):
     compris), conges, feries et week-ends ; pour aujourd'hui, il ne compte
     que ce qui reste apres `now`.
 
+    :param space: espace dont on lit les horaires (pro par defaut ; perso
+        pour une cle ou un filtre perso)
     :return: liste de {deadline, tasks, work_min, free_min, deficit_min,
         days_left}, la plus proche d'abord
     """
@@ -94,7 +96,7 @@ def deadlines_at_risk(now=None):
 
     def libre(jour):
         if jour not in libre_par_jour:
-            libre_par_jour[jour] = planner.free_minutes(jour, after=now if jour == today else None)
+            libre_par_jour[jour] = planner.free_minutes(jour, after=now if jour == today else None, space=space)
         return libre_par_jour[jour]
 
     risques = []

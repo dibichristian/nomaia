@@ -129,6 +129,16 @@ class AgendaTest(_AgentCase):
         for chemin in ("/plan", "/events", "/free-slots", "/days-off", "/risks"):
             self.assertEqual(self._appel("GET", chemin).status_code, 200, chemin)
 
+    def test_creneaux_libres_selon_l_espace_de_la_cle(self):
+        setting.set_value("perso_hours_enabled", "1")
+        setting.set_value("perso_start", "19:00")
+        setting.set_value("perso_end", "22:00")
+        jour = (date.today() + timedelta(days=1)).isoformat()
+        perso = self._appel("GET", "/free-slots", query={"date": jour}, cle=self.cle_perso).get_json()
+        self.assertEqual([(c["start"], c["end"]) for c in perso["slots"]], [("19:00", "22:00")])
+        pro = self._appel("GET", "/free-slots", query={"date": jour}).get_json()
+        self.assertNotIn("19:00", [c["start"] for c in pro["slots"]])
+
     def test_creer_puis_annuler_un_evenement(self):
         jour = (date.today() + timedelta(days=1)).isoformat()
         cree = self._appel("POST", "/events", {
