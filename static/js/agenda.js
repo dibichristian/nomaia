@@ -294,6 +294,7 @@ function eventButton(segment, first) {
   node.type = "button";
   node.className = "ag-event ev-" + kindOf(event);
   if (event.read_only) node.classList.add("is-readonly");
+  if (event.state) node.classList.add("is-" + event.state);
   applyColor(node, event);
 
   const height = Math.max(Math.round((segment.to - segment.from) * PX_PER_MIN), MIN_BLOCK_PX);
@@ -1041,12 +1042,40 @@ function openDetail(event, segment) {
     ? "Importé de " + sourceLabel(event) + " : lecture seule, modifie-le dans " + sourceLabel(event) + "."
     : "";
   detailEditEl.hidden = Boolean(event.read_only);
+  renderDetailState(event);
   // Un compte rendu d'absence n'a pas de sens ; une reunion importee d'Outlook en a un.
   detailMinutesEl.hidden = kindOf(event) === "absence";
   detailMinutesEl.disabled = false;
 
   detailEl.showModal();
 }
+
+/* Etat de l'occurrence ouverte : boutons Fait / Passe / Reporter, ou l'etat et « Annuler ». */
+function renderDetailState(event) {
+  const box = document.getElementById("evd-state");
+  box.hidden = kindOf(event) === "absence";
+  box.innerHTML = box.hidden ? "" : window.EventState.buttons(event);
+}
+
+document.getElementById("evd-state").addEventListener("click", async (click) => {
+  const button = click.target.closest("[data-event-state]");
+  if (!button || !detailed) return;
+  const { event, day } = detailed;
+  const status = button.dataset.eventState;
+  try {
+    if (status === "clear") {
+      await window.EventState.clear(event, day);
+      toast("Rendez-vous remis à l'état prévu.");
+    } else {
+      if (!(await window.EventState.apply(event, day, status))) return;
+      toast(status === "postponed" ? "Rendez-vous reporté." : "Rendez-vous marqué : plus de rappel.");
+    }
+    closeDetail();
+    await load();
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
 
 function closeDetail() {
   detailed = null;

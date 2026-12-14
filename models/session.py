@@ -16,7 +16,7 @@ def _now():
 def running():
     """Retourne la session en cours, ou None."""
     row = get_db().execute(
-        "SELECT s.*, t.title AS task_title, t.priority AS task_priority"
+        "SELECT s.*, t.title AS task_title, t.priority AS task_priority, t.space AS task_space"
         " FROM session s JOIN task t ON t.id = s.task_id"
         " WHERE s.ended_at IS NULL ORDER BY s.id DESC LIMIT 1"
     ).fetchone()
@@ -98,7 +98,7 @@ def tracked_for_task(task_id):
 def list_sessions(start_date, end_date):
     """Liste les sessions terminees d'une periode (dates ISO incluses)."""
     rows = get_db().execute(
-        "SELECT s.*, t.title AS task_title, t.project_id, p.name AS project_name"
+        "SELECT s.*, t.title AS task_title, t.project_id, t.space AS task_space, p.name AS project_name"
         " FROM session s"
         " JOIN task t ON t.id = s.task_id"
         " LEFT JOIN project p ON p.id = t.project_id"

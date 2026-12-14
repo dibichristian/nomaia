@@ -20,6 +20,9 @@ def current(now=None):
     today = now.date()
     items = []
     for ev in event_model.list_events(today, today):
+        # Rendez-vous deja marque (fait, passe, reporte) : plus rien a annoncer.
+        if ev.get("state"):
+            continue
         try:
             start = datetime.fromisoformat(str(ev["starts_at"])[:16])
         except ValueError:

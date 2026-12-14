@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "nomaia"
-SERVER_VERSION = "1.8.1"
+SERVER_VERSION = "1.9.0"
 
 # Versions du protocole comprises. Celle demandee par le client est reprise si
 # elle figure ici, sinon la plus recente est proposee.
@@ -36,18 +36,38 @@ HTTP_TIMEOUT_S = 15
 # Consigne remise a Claude Code a la connexion : c'est elle qui decide quand
 # une session ecrit dans NOMAIA. Une tache par question posee noierait le
 # suivi ; aucune tache pour un vrai travail le rendrait inutile.
-INSTRUCTIONS = """NOMAIA est le gestionnaire de taches personnel de l'utilisateur. Ces outils relient le travail de cette session a ses taches, pour un suivi reel de l'avancement.
+INSTRUCTIONS_TEMPLATE = """NOMAIA est le gestionnaire de taches personnel de l'utilisateur. Ces outils relient le travail de cette session a ses taches, pour un suivi reel de l'avancement.
 
 Quand cette session fait un VRAI travail (code ecrit ou corrige, analyse livree, document produit) :
 1. Au debut, cherche la tache correspondante (nomaia_list_tasks avec query). Si elle existe, reprends-la ; sinon cree-la (nomaia_create_task) avec un titre court a l'infinitif et le projet s'il est connu (nomaia_list_projects).
 2. Aux etapes cles, note l'avancement (nomaia_update_task : progress_pct et une phrase). Si la tache se bloque, attend le client, ou change d'echeance, de priorite, de projet ou d'etape du projet, renseigne-le aussi avec nomaia_update_task (nomaia_list_phases donne les etapes). Quand une etape du projet est atteinte ou finie, mets-la a jour (nomaia_update_phase) : terminer une etape termine aussi les precedentes.
 4. Un bug remonte par le client est une tache kind=anomaly (gravite, module) ; un fichier ou un PV attendu du client est une tache kind=deliverable. Une decision actee, un changement de perimetre ou une dependance va au registre du projet (nomaia_add_record).
 5. Interlocuteurs : une demande faite par un client ou un collegue est une tache pour lui (person = son nom) ; ce que l'utilisateur attend de quelqu'un (fichier, validation, acces, reponse) est une attente (nomaia_add_waiting), suivie par les relances ; une attente satisfaite se clot (nomaia_resolve_waiting). Un contact nouveau ou une coordonnee apprise en cours de travail va dans sa fiche (nomaia_save_person).
-3. En fin de travail, declare le temps passe (nomaia_log_work : temps REELLEMENT ECOULE a l'horloge depuis le debut du travail ou la derniere declaration, jamais une estimation de l'effort humain equivalent ; et un resume) et clos la tache si elle est terminee (status=done).
+{time_rule}
 
 Notes de la base de connaissances et comptes rendus : cree-les ou modifie-les (nomaia_create_note, nomaia_update_note, nomaia_create_minutes, nomaia_update_minutes) SEULEMENT quand l'utilisateur le demande. Avant d'en creer un, cherche s'il existe deja (nomaia_search) et complete-le plutot que d'ouvrir un doublon.
 
 Ne cree PAS de tache pour une simple question, une explication ou une exploration sans livrable. Ne cree un projet (nomaia_create_project) que si l'utilisateur le demande, ou si aucun projet existant (nomaia_list_projects) ne correspond au travail en cours. Si l'utilisateur demande ses taches, utilise nomaia_list_tasks. Si NOMAIA est injoignable, poursuis le travail sans bloquer et signale-le une seule fois."""
+
+# Regle du temps, selon que le hook de fin de tour (claude_time_hook.py) est
+# installe ou non : avec lui, le temps est mesure a l'horloge sans la session.
+TIME_RULE_MANUAL = "3. En fin de travail, declare le temps passe (nomaia_log_work : temps REELLEMENT ECOULE a l'horloge depuis le debut du travail ou la derniere declaration, jamais une estimation de l'effort humain equivalent ; et un resume) et clos la tache si elle est terminee (status=done)."
+TIME_RULE_AUTO = "3. Le temps est compte automatiquement a chaque fin de tour, sur la derniere tache que tu as creee, consultee ou mise a jour : cree ou reprends la tache DES LE DEBUT du travail, et ne declare PAS de minutes avec nomaia_log_work (sauf temps passe hors session, a la demande de l'utilisateur). En fin de travail, note l'avancement et clos la tache si elle est terminee (status=done)."
+
+# Consigne par defaut (NOMAIA injoignable a la connexion) : declaration manuelle.
+INSTRUCTIONS = INSTRUCTIONS_TEMPLATE.replace("{time_rule}", TIME_RULE_MANUAL)
+
+TIME_MODE_TIMEOUT_S = 3
+
+
+def build_instructions():
+    """Consigne remise a la connexion, selon le mode de temps annonce par NOMAIA."""
+    try:
+        auto = bool(call_nomaia("GET", "/time-mode", timeout=TIME_MODE_TIMEOUT_S).get("auto"))
+    except Exception:  # reponse inattendue : la connexion ne doit jamais echouer pour ca
+        auto = False
+    return INSTRUCTIONS_TEMPLATE.replace("{time_rule}", TIME_RULE_AUTO if auto else TIME_RULE_MANUAL)
+
 
 KIND_HELP = "task ; anomaly = bug remonte par le client ; deliverable = fichier ou PV attendu du client"
 
@@ -482,7 +502,7 @@ class NomaiaUnavailable(RuntimeError):
     """NOMAIA ne repond pas, ou refuse la requete."""
 
 
-def call_nomaia(method, path, payload=None, query=None):
+def call_nomaia(method, path, payload=None, query=None, timeout=HTTP_TIMEOUT_S):
     """Appelle l'API /api/agent/ de NOMAIA et retourne le JSON recu.
 
     :raises NomaiaUnavailable: cle absente, NOMAIA arrete ou erreur renvoyee
@@ -507,7 +527,7 @@ def call_nomaia(method, path, payload=None, query=None):
         requete.add_header("Content-Type", "application/json")
 
     try:
-        with urllib.request.urlopen(requete, timeout=HTTP_TIMEOUT_S) as reponse:
+        with urllib.request.urlopen(requete, timeout=timeout) as reponse:
             return json.loads(reponse.read().decode("utf-8"))
     except urllib.error.HTTPError as erreur:
         try:
@@ -608,7 +628,7 @@ def handle(message):
             "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": INSTRUCTIONS,
+            "instructions": build_instructions(),
         })
 
     if method == "ping":

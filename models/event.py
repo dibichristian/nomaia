@@ -20,6 +20,12 @@ from models import space as space_model
 VALID_KIND = ("meeting", "focus", "absence", "personal")
 VALID_REPEAT = ("none", "daily", "weekly")
 
+# Etat d'une occurrence : faite, passee (non tenue, sautee), reportee. Une
+# occurrence marquee ne declenche plus aucun rappel ; passee ou reportee,
+# elle ne retire plus de temps a la journee.
+VALID_STATE = ("done", "skipped", "postponed")
+FREEING_STATES = ("skipped", "postponed")
+
 # Format de stockage, aligne sur le reste du projet : heure locale en texte,
 # ni fuseau ni UTC. NOMAIA tourne sur un poste unique.
 STAMP_FORMAT = "%Y-%m-%d %H:%M"
@@ -223,7 +229,36 @@ def _to_dict(row, day=None):
         "source_id": row["source_id"],
         "source_name": row["source_name"] if "source_name" in row.keys() else None,
         "read_only": row["source_id"] is not None,
+        "event_key": event_key(row),
+        "state": None,
+        "moved_event_id": None,
     }
+
+
+def event_key(row):
+    """Cle stable d'un evenement pour son etat d'occurrence.
+
+    Un evenement importe est supprime puis recree a chaque synchronisation :
+    son id change, son couple (source, uid externe) reste.
+    """
+    keys = row.keys() if hasattr(row, "keys") else row
+    uid = row["external_uid"] if "external_uid" in keys else None
+    if row["source_id"] is not None and uid:
+        return f"ext:{row['source_id']}:{uid}"
+    return f"loc:{row['id']}"
+
+
+def _states(keys, start_day, end_day):
+    """Etats d'occurrence d'une periode, indexes par (cle, jour ISO)."""
+    if not keys:
+        return {}
+    marques = ",".join("?" for _ in keys)
+    rows = get_db().execute(
+        "SELECT event_key, day, status, moved_event_id FROM event_occurrence_state"
+        f" WHERE event_key IN ({marques}) AND day BETWEEN ? AND ?",
+        (*keys, start_day.isoformat(), end_day.isoformat()),
+    ).fetchall()
+    return {(row["event_key"], row["day"]): row for row in rows}
 
 
 # --- Expansion des repetitions ------------------------------------------------
@@ -322,11 +357,17 @@ def list_events(start_day, end_day, space=None):
     ).fetchall()
 
     exceptions = _exceptions_by_event([row["id"] for row in rows])
+    etats = _states(list({event_key(row) for row in rows}), start_day, end_day)
 
     evenements = []
     for row in rows:
         for jour in _occurrence_days(row, start_day, end_day, exceptions.get(row["id"], set())):
-            evenements.append(_to_dict(row, day=jour))
+            evenement = _to_dict(row, day=jour)
+            etat = etats.get((evenement["event_key"], jour.isoformat()))
+            if etat is not None:
+                evenement["state"] = etat["status"]
+                evenement["moved_event_id"] = etat["moved_event_id"]
+            evenements.append(evenement)
 
     return sorted(evenements, key=lambda item: item["starts_at"])
 
@@ -351,7 +392,10 @@ def busy_intervals(day):
     """
     bruts = []
     # Tous les espaces : une reunion perso occupe aussi le temps de travail.
+    # Une occurrence passee ou reportee rend son temps a la journee.
     for evenement in list_for_day(day, space_model.ALL):
+        if evenement["state"] in FREEING_STATES:
+            continue
         debut = datetime.strptime(evenement["starts_at"], STAMP_FORMAT)
         fin = datetime.strptime(evenement["ends_at"], STAMP_FORMAT)
         if fin > debut:
@@ -486,6 +530,7 @@ def delete_event(event_id):
     )
     db = get_db()
     curseur = db.execute("DELETE FROM event WHERE id = ?", (event_id,))
+    db.execute("DELETE FROM event_occurrence_state WHERE event_key = ?", (f"loc:{event_id}",))
     db.commit()
     return curseur.rowcount > 0
 
@@ -518,6 +563,111 @@ def cancel_occurrence(event_id, day):
     )
     db.commit()
     return True
+
+
+# --- Etat d'une occurrence -------------------------------------------------------
+
+
+def _occurrence(event_id, day):
+    """Occurrence d'un evenement a un jour donne, ou None s'il n'a pas lieu ce jour-la."""
+    return next(
+        (item for item in list_for_day(day, space_model.ALL) if item["id"] == event_id),
+        None,
+    )
+
+
+def set_occurrence_state(event_id, day, status, moved_to=None):
+    """Marque une occurrence comme faite, passee ou reportee.
+
+    Reporter cree un rendez-vous ponctuel a la nouvelle date (meme titre,
+    lieu, type, projet et duree) : l'occurrence d'origine reste visible,
+    marquee reportee, et ne prend plus de temps. Marche aussi pour un
+    evenement importe : l'etat est stocke a part, la source n'est pas touchee.
+
+    :param event_id: identifiant de l'evenement (ou de la serie)
+    :param day: jour de l'occurrence, AAAA-MM-JJ
+    :param status: 'done', 'skipped' ou 'postponed'
+    :param moved_to: nouveau debut 'AAAA-MM-JJ HH:MM', obligatoire pour un report
+    :return: {'event': occurrence a jour, 'moved': rendez-vous cree ou None},
+        ou None si l'evenement n'a pas lieu ce jour-la
+    :raises EventError: jour, etat ou date de report invalide
+    """
+    jour = _parse_day(day, "Le jour de l'occurrence")
+    if jour is None:
+        raise EventError("Le jour de l'occurrence est obligatoire.")
+    if status not in VALID_STATE:
+        raise EventError(f"Etat inconnu : {status}.")
+    occurrence = _occurrence(event_id, jour)
+    if occurrence is None:
+        return None
+
+    debut = datetime.strptime(occurrence["starts_at"], STAMP_FORMAT)
+    fin = datetime.strptime(occurrence["ends_at"], STAMP_FORMAT)
+    nouveau = None
+    if status == "postponed":
+        cible = _parse_stamp(moved_to, "La nouvelle date")
+        if cible == debut:
+            raise EventError("La nouvelle date est celle du rendez-vous d'origine.")
+        nouveau = create_event({
+            "title": occurrence["title"],
+            "location": occurrence["location"],
+            "kind": occurrence["kind"],
+            "project_id": occurrence["project_id"],
+            "space": occurrence["space"],
+            "notes": f"Reporté du {debut:%d/%m/%Y %H:%M}." + (
+                "\n" + occurrence["notes"] if occurrence["notes"] else ""),
+            "starts_at": cible.strftime(STAMP_FORMAT),
+            "ends_at": (cible + (fin - debut)).strftime(STAMP_FORMAT),
+            "repeat": "none",
+        })
+
+    db = get_db()
+    _clear_state(occurrence["event_key"], jour)
+    db.execute(
+        "INSERT INTO event_occurrence_state (event_key, day, status, moved_event_id)"
+        " VALUES (?, ?, ?, ?)",
+        (occurrence["event_key"], jour.isoformat(), status, nouveau["id"] if nouveau else None),
+    )
+    db.commit()
+    return {"event": _occurrence(event_id, jour), "moved": nouveau}
+
+
+def _clear_state(key, jour):
+    """Efface l'etat d'une occurrence, et le rendez-vous cree par un report.
+
+    :return: True si un etat existait
+    """
+    db = get_db()
+    row = db.execute(
+        "SELECT moved_event_id FROM event_occurrence_state WHERE event_key = ? AND day = ?",
+        (key, jour.isoformat()),
+    ).fetchone()
+    if row is None:
+        return False
+    if row["moved_event_id"]:
+        db.execute("DELETE FROM event WHERE id = ? AND source_id IS NULL", (row["moved_event_id"],))
+        db.execute("DELETE FROM event_occurrence_state WHERE event_key = ?", (f"loc:{row['moved_event_id']}",))
+    db.execute("DELETE FROM event_occurrence_state WHERE event_key = ? AND day = ?", (key, jour.isoformat()))
+    return True
+
+
+def clear_occurrence_state(event_id, day):
+    """Remet une occurrence a l'etat prevu (annule fait, passe ou report).
+
+    Un report annule supprime le rendez-vous cree a la nouvelle date.
+
+    :return: occurrence a jour, ou None si l'evenement n'a pas lieu ce jour-la
+    :raises EventError: jour invalide
+    """
+    jour = _parse_day(day, "Le jour de l'occurrence")
+    if jour is None:
+        raise EventError("Le jour de l'occurrence est obligatoire.")
+    occurrence = _occurrence(event_id, jour)
+    if occurrence is None:
+        return None
+    _clear_state(occurrence["event_key"], jour)
+    get_db().commit()
+    return _occurrence(event_id, jour)
 
 
 def next_occurrences(after, until):

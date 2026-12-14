@@ -85,8 +85,10 @@ class ColonneDuPlanTest(NomaiaTestCase):
                    (date.today().isoformat() + " 11:00", date.today().isoformat() + " 11:30"))
         db.commit()
         data = self.client().get("/api/plan/side").get_json()
-        self.assertEqual(data["kpis"]["late_count"], 1)
-        self.assertEqual(data["kpis"]["client"], {"count": 1, "oldest_days": 4})
+        # Vue « Tout » : indicateurs par espace ; les taches sont pro par defaut.
+        self.assertEqual(data["kpis"]["pro"]["late_count"], 1)
+        self.assertEqual(data["kpis"]["pro"]["client"], {"count": 1, "oldest_days": 4})
+        self.assertEqual(data["kpis"]["perso"]["late_count"], 0)
         self.assertEqual([e["title"] for e in data["agenda"]], ["Point hebdo"])
         self.assertEqual(data["signals"][0]["name"], "ORION")
         self.assertEqual(data["signals"][0]["level"], "danger")

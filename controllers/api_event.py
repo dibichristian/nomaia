@@ -106,6 +106,36 @@ def cancel_occurrence(event_id):
     return jsonify({"ok": True})
 
 
+@api_event_bp.post("/events/<int:event_id>/state")
+def set_occurrence_state(event_id):
+    """Marque une occurrence faite, passee ou reportee ({day, status, moved_to})."""
+    charge = request.get_json(silent=True) or {}
+
+    try:
+        resultat = event_model.set_occurrence_state(
+            event_id, charge.get("day"), charge.get("status"), charge.get("moved_to")
+        )
+    except EventError as error:
+        return jsonify({"error": str(error)}), 400
+
+    if resultat is None:
+        return jsonify({"error": "Rendez-vous introuvable ce jour-là."}), 404
+    return jsonify(resultat)
+
+
+@api_event_bp.delete("/events/<int:event_id>/state")
+def clear_occurrence_state(event_id):
+    """Remet une occurrence a l'etat prevu (?day=AAAA-MM-JJ)."""
+    try:
+        occurrence = event_model.clear_occurrence_state(event_id, request.args.get("day"))
+    except EventError as error:
+        return jsonify({"error": str(error)}), 400
+
+    if occurrence is None:
+        return jsonify({"error": "Rendez-vous introuvable ce jour-là."}), 404
+    return jsonify({"event": occurrence})
+
+
 @api_event_bp.get("/events/free")
 def free_slots():
     """Retourne les trous exploitables d'une journee, agenda deduit."""

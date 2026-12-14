@@ -603,3 +603,12 @@
   outline: 2px solid var(--accent);
   transition: none;
 }
+
+/* Occurrence marquee : faite (en retrait), passee ou reportee (barree). */
+.ag-event.is-done { opacity: .6; }
+.ag-event.is-skipped, .ag-event.is-postponed { opacity: .45; }
+.ag-event.is-skipped .ag-event-title,
+.ag-event.is-postponed .ag-event-title { text-decoration: line-through; }
+
+.ag-detail-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.ag-detail-state .ev-state-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }

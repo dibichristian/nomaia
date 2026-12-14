@@ -705,3 +705,98 @@ class AgendaToolsTest(NomaiaTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EtatOccurrenceTest(NomaiaTestCase):
+    """Fait, passe, reporte : plus de rappel, et le temps rendu s'il n'a pas eu lieu."""
+
+    def setUp(self):
+        super().setUp()
+        setting.set_value("work_start", "08:00")
+        setting.set_value("work_end", "18:00")
+        setting.set_value("lunch_start", "12:00")
+        setting.set_value("lunch_end", "13:00")
+        self.reunion = event_model.create_event({
+            "title": "Point hebdo", "kind": "meeting", "repeat": "weekly",
+            "starts_at": stamp(LUNDI, "14:00"), "ends_at": stamp(LUNDI, "15:00"),
+        })
+
+    def _occurrence(self, day=LUNDI):
+        return next(item for item in event_model.list_for_day(day) if item["id"] == self.reunion["id"])
+
+    def test_passe_rend_le_temps_et_fait_le_garde(self):
+        self.assertEqual(event_model.stats_for_day(LUNDI), 60)
+        event_model.set_occurrence_state(self.reunion["id"], LUNDI.isoformat(), "skipped")
+        self.assertEqual(self._occurrence()["state"], "skipped")
+        self.assertEqual(event_model.stats_for_day(LUNDI), 0)
+        # La semaine suivante n'est pas touchee : l'etat vaut pour une occurrence.
+        self.assertIsNone(self._occurrence(LUNDI + timedelta(days=7))["state"])
+
+        event_model.set_occurrence_state(self.reunion["id"], LUNDI.isoformat(), "done")
+        self.assertEqual(event_model.stats_for_day(LUNDI), 60)
+
+    def test_report_cree_le_rendez_vous_et_l_annulation_le_retire(self):
+        resultat = event_model.set_occurrence_state(
+            self.reunion["id"], LUNDI.isoformat(), "postponed", stamp(LUNDI + timedelta(days=1), "10:00"))
+        nouveau = resultat["moved"]
+        self.assertEqual((nouveau["starts_at"], nouveau["ends_at"]),
+                         (stamp(LUNDI + timedelta(days=1), "10:00"), stamp(LUNDI + timedelta(days=1), "11:00")))
+        self.assertIn("Reporté du", nouveau["notes"])
+        self.assertEqual(event_model.stats_for_day(LUNDI), 0)
+
+        event_model.clear_occurrence_state(self.reunion["id"], LUNDI.isoformat())
+        self.assertIsNone(self._occurrence()["state"])
+        self.assertIsNone(event_model.get_event(nouveau["id"]))
+
+    def test_refus(self):
+        with self.assertRaises(EventError):
+            event_model.set_occurrence_state(self.reunion["id"], LUNDI.isoformat(), "oublie")
+        with self.assertRaises(EventError):
+            event_model.set_occurrence_state(self.reunion["id"], LUNDI.isoformat(), "postponed")
+        # Pas d'occurrence ce jour-la.
+        self.assertIsNone(event_model.set_occurrence_state(
+            self.reunion["id"], (LUNDI + timedelta(days=1)).isoformat(), "done"))
+
+    def test_plus_de_rappel_ni_de_cloche_une_fois_marque(self):
+        from services import notifications
+
+        setting.set_value("event_reminder_enabled", "1")
+        setting.set_value("event_reminder_min", "10")
+        event_model.set_occurrence_state(self.reunion["id"], LUNDI.isoformat(), "done")
+        battement = heartbeat_service.Heartbeat(self.app)
+        envoyes = []
+        battement._deliver = lambda nom, texte: envoyes.append(texte)
+        battement._check_reminders(datetime.combine(LUNDI, datetime.min.time()).replace(hour=13, minute=55))
+        self.assertEqual(envoyes, [])
+        cloche = notifications.current(datetime.combine(LUNDI, datetime.min.time()).replace(hour=13, minute=30))
+        self.assertFalse([item for item in cloche if "Point hebdo" in item["text"]])
+
+    def test_etat_d_un_evenement_importe_survit_a_la_synchro(self):
+        from models import get_db
+
+        db = get_db()
+        source = db.execute(
+            "INSERT INTO calendar_source (name, url) VALUES ('Outlook', 'https://exemple.invalid/cal.ics')"
+        ).lastrowid
+        inserer = ("INSERT INTO event (title, starts_at, ends_at, kind, source_id, external_uid)"
+                   " VALUES ('Comite', ?, ?, 'meeting', ?, 'uid-42')")
+        premier = db.execute(inserer, (stamp(LUNDI, "09:00"), stamp(LUNDI, "10:00"), source)).lastrowid
+        db.commit()
+        event_model.set_occurrence_state(premier, LUNDI.isoformat(), "skipped")
+        # La synchronisation supprime et recree l'evenement : nouvel id, meme uid.
+        db.execute("DELETE FROM event WHERE id = ?", (premier,))
+        second = db.execute(inserer, (stamp(LUNDI, "09:00"), stamp(LUNDI, "10:00"), source)).lastrowid
+        db.commit()
+        etat = next(item for item in event_model.list_for_day(LUNDI) if item["id"] == second)["state"]
+        self.assertEqual(etat, "skipped")
+
+    def test_routes(self):
+        client = self.client()
+        route = f"/api/events/{self.reunion['id']}/state"
+        ok = client.post(route, json={"day": LUNDI.isoformat(), "status": "done"}, headers=self.write_headers())
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.get_json()["event"]["state"], "done")
+        self.assertEqual(client.post(route, json={"day": LUNDI.isoformat(), "status": "x"},
+                                     headers=self.write_headers()).status_code, 400)
+        efface = client.delete(route + "?day=" + LUNDI.isoformat(), headers=self.write_headers())
+        self.assertIsNone(efface.get_json()["event"]["state"])

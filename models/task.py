@@ -579,7 +579,7 @@ def pinned_ids(day):
     return [row["id"] for row in rows]
 
 
-def pin_tasks(day, task_ids):
+def pin_tasks(day, task_ids, space=None):
     """Fixe l'ordre des taches d'un jour : elles passent avant le reste.
 
     Remplace l'epinglage existant du jour : la liste recue est l'ordre voulu,
@@ -587,6 +587,8 @@ def pin_tasks(day, task_ids):
 
     :param day: date ISO du plan
     :param task_ids: identifiants dans l'ordre souhaite
+    :param space: espace du plan reordonne ('pro', 'perso') ; seul son
+        epinglage est remplace. None : tout l'epinglage du jour
     :return: identifiants effectivement epingles, dans l'ordre
     """
     jour = _parse_date(day, "jour")
@@ -602,8 +604,9 @@ def pin_tasks(day, task_ids):
     db = get_db()
     try:
         db.execute(
-            "UPDATE task SET pinned_day = NULL, pinned_order = NULL WHERE pinned_day = ?",
-            (jour,),
+            "UPDATE task SET pinned_day = NULL, pinned_order = NULL WHERE pinned_day = ?"
+            + (" AND space = ?" if space else ""),
+            (jour, space) if space else (jour,),
         )
         db.executemany(
             "UPDATE task SET pinned_day = ?, pinned_order = ? WHERE id = ? AND status = 'todo'",

@@ -28,6 +28,7 @@ from models import project as project_model
 from models import session as session_model
 from models import stats as stats_model
 from models import task as task_model
+from models import space as space_model
 from services import foresight, planner, project_board, workdays
 from services import review as review_service
 
@@ -745,7 +746,8 @@ def _get_plan(date=None):
         'overflow_count', 'overflow'}
     """
     day = _as_date(date, "La date")
-    plan = planner.build_plan(day)
+    # Plan de l'espace de la session (cle pro ou perso) ; pro hors perimetre.
+    plan = planner.build_plan(day, space_model.scope() or planner.PRO)
 
     slots = [
         {
@@ -762,6 +764,8 @@ def _get_plan(date=None):
         "date": plan["date"],
         "capacity_min": plan["capacity_min"],
         "planned_min": plan["planned_min"],
+        "done_min": plan["done_min"],
+        "forecast_min": plan["forecast_min"],
         "load_pct": plan["load_pct"],
         "slots": slots,
         "overflow_count": len(overflow),

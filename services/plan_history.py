@@ -15,7 +15,7 @@ from services import planner, workdays
 MAX_DAYS = 366
 
 
-def tracked_by_day(start_day, end_day):
+def tracked_by_day(start_day, end_day, space=None):
     """Minutes suivies par jour sur une periode, en une seule requete.
 
     Une session est rattachee au jour de son debut. La session en cours
@@ -23,46 +23,57 @@ def tracked_by_day(start_day, end_day):
 
     :param start_day: date de debut (incluse)
     :param end_day: date de fin (incluse)
+    :param space: 'pro', 'perso' (espace de la tache), ou None pour tout
     :return: {jour ISO: minutes}
     """
+    filtre = " AND t.space = ?" if space else ""
+    params = (start_day.isoformat(), end_day.isoformat()) + ((space,) if space else ())
     rows = get_db().execute(
-        "SELECT date(started_at) AS day, COALESCE(SUM(duration_min), 0) AS minutes"
-        " FROM session WHERE ended_at IS NOT NULL AND date(started_at) BETWEEN ? AND ?"
-        " GROUP BY date(started_at)",
-        (start_day.isoformat(), end_day.isoformat()),
+        "SELECT date(s.started_at) AS day, COALESCE(SUM(s.duration_min), 0) AS minutes"
+        " FROM session s JOIN task t ON t.id = s.task_id"
+        f" WHERE s.ended_at IS NOT NULL AND date(s.started_at) BETWEEN ? AND ?{filtre}"
+        " GROUP BY date(s.started_at)",
+        params,
     ).fetchall()
     result = {row["day"]: int(row["minutes"]) for row in rows}
 
     today = date.today()
     running = session_model.running()
-    if running and start_day <= today <= end_day and running["started_at"][:10] == today.isoformat():
+    if (
+        running
+        and start_day <= today <= end_day
+        and running["started_at"][:10] == today.isoformat()
+        and (not space or running["task_space"] == space)
+    ):
         key = today.isoformat()
         result[key] = result.get(key, 0) + int(running["elapsed_min"])
     return result
 
 
-def tracked_on(day):
+def tracked_on(day, space=None):
     """Minutes suivies un jour donne, session en cours comprise si c'est aujourd'hui."""
-    return tracked_by_day(day, day).get(day.isoformat(), 0)
+    return tracked_by_day(day, day, space).get(day.isoformat(), 0)
 
 
-def record_today(plan, done_tasks):
-    """Note la charge planifiee du jour a partir du plan calcule.
+def record_today(plans):
+    """Note le prevu du jour a partir des plans calcules, espace par espace.
 
-    La charge = plan restant + duree reservee des taches bouclees ce jour-la :
-    cocher une tache la fait sortir du plan sans faire baisser la charge.
+    Le prevu = fait du jour + reste planifie (forecast_min de chaque plan) :
+    cocher une tache la fait sortir du plan sans faire baisser le prevu.
     Un jour de repos sans travail fait n'est pas note.
 
-    :param plan: retour de planner.build_plan(aujourd'hui)
-    :param done_tasks: taches bouclees aujourd'hui (planner.done_today)
+    :param plans: retour de planner.build_plans(aujourd'hui)
     """
-    done_min = sum(planner.padded_duration(task) for task in done_tasks)
-    if plan.get("day_off") and not done_min:
+    if plans["pro"].get("day_off") and not any(plan["done_min"] for plan in plans.values()):
         return
-    # Meme calcul par espace : l'anneau du logo relit un jour passe espace par espace.
-    planned, done = planner.planned_by_space(plan), planner.minutes_by_space(done_tasks)
-    by_space = {space: planned[space] + done[space] for space in planned}
-    plan_day_model.record(plan["date"], plan["planned_min"] + done_min, plan["capacity_min"], by_space)
+    by_space = {space: plan["forecast_min"] for space, plan in plans.items()}
+    plan_day_model.record(
+        plans["pro"]["date"],
+        sum(by_space.values()),
+        plans["pro"]["capacity_min"] or 0,
+        by_space,
+        capacity_perso_min=plans["perso"]["capacity_min"],
+    )
 
 
 def history(start, end, today=None):

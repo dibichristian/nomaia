@@ -33,7 +33,7 @@
 
   <section class="stats plan-kpis" id="pl-kpis" aria-label="Indicateurs du jour">
     {# Chaque indicateur s'ouvre sur son detail, pour le jour affiche. #}
-    <div class="stat kpi" data-kpi="planned" role="button" tabindex="0" aria-haspopup="dialog" title="Voir le détail"><span class="stat-label" id="kpi-planned-label">Planifié aujourd'hui</span><span class="stat-value" id="kpi-planned">—</span><span class="kpi-hint" id="kpi-planned-hint"></span></div>
+    <div class="stat kpi" data-kpi="planned" role="button" tabindex="0" aria-haspopup="dialog" title="Voir le détail"><span class="stat-label" id="kpi-planned-label">Prévu aujourd'hui</span><span class="stat-value" id="kpi-planned">—</span><span class="kpi-hint" id="kpi-planned-hint"></span></div>
     <div class="stat kpi kpi-accent" data-kpi="tracked" role="button" tabindex="0" aria-haspopup="dialog" title="Voir le détail"><span class="stat-label">Temps suivi</span><span class="stat-value" id="kpi-tracked">—</span><span class="kpi-hint" id="kpi-tracked-hint"></span></div>
     <div class="stat kpi kpi-late" data-kpi="late" role="button" tabindex="0" aria-haspopup="dialog" title="Voir le détail"><span class="stat-label">En retard</span><span class="stat-value" id="kpi-late">—</span><span class="kpi-hint" id="kpi-late-hint">tâches à échéance dépassée</span></div>
     <div class="stat kpi kpi-client" data-kpi="client" role="button" tabindex="0" aria-haspopup="dialog" title="Voir le détail"><span class="stat-label">Attente client</span><span class="stat-value" id="kpi-client">—</span><span class="kpi-hint" id="kpi-client-hint"></span></div>
@@ -41,37 +41,68 @@
 
   <div class="plan-layout">
     <div class="plan-main">
-    <section class="card plan-load" aria-label="Charge de la journée">
-      <div class="plan-load-text">
-        <span id="pl-load-text">—</span>
-        <span id="pl-agenda" class="plan-agenda" hidden></span>
-      </div>
-      <div class="load-row">
-        <span class="load-label">Planifié</span>
-        <div class="load-bar"><div class="load-fill" id="pl-load-fill"></div></div>
-        <span class="load-value" id="pl-load-value"></span>
-      </div>
-      <div class="load-row" id="pl-real-row" hidden>
-        <span class="load-label">Temps réel</span>
-        <div class="load-bar"><div class="load-fill is-real" id="pl-real-fill"></div></div>
-        <span class="load-value" id="pl-real-value"></span>
-      </div>
+    {# Un bloc par plan : pro ou perso selon l'espace affiche ; en vue « Tout »,
+       le bloc perso s'ajoute sous le pro, chacun avec ses propres chiffres. #}
+    <section class="plan-block" data-block="main">
+      <h2 class="plan-block-title" data-ref="title" hidden></h2>
+      <section class="card plan-load" aria-label="Charge de la journée">
+        <div class="plan-load-text">
+          <span class="plan-load-main" data-ref="load-text">—</span>
+          <span class="plan-agenda" data-ref="agenda" hidden></span>
+        </div>
+        <div class="load-row">
+          <span class="load-label" data-ref="load-label">Prévu</span>
+          <div class="load-bar"><div class="load-fill" data-ref="fill"></div></div>
+          <span class="load-value" data-ref="load-value"></span>
+        </div>
+        <div class="load-row" data-ref="real-row" hidden>
+          <span class="load-label">Temps réel</span>
+          <div class="load-bar"><div class="load-fill is-real" data-ref="real-fill"></div></div>
+          <span class="load-value" data-ref="real-value"></span>
+        </div>
+        <p class="plan-behind" data-ref="behind" hidden></p>
+      </section>
+
+      <p class="plan-hint" id="pl-hint">Glisse une tâche pour changer l'ordre de la journée · ⇧ la fait passer maintenant · clic sur un titre pour la détailler.</p>
+
+      <div class="timer-banner" id="timer-banner" hidden></div>
+
+      <section class="plan-risks" id="pl-risks" hidden></section>
+
+      <section class="plan-body" id="plan-body" data-ref="body">
+        <p class="empty">Calcul du plan…</p>
+      </section>
+
+      <section class="overflow-box" data-ref="overflow" hidden>
+        <h3 data-ref="overflow-title">Ne rentre pas dans la journée</h3>
+        <div data-ref="overflow-list"></div>
+      </section>
     </section>
 
-    <p class="plan-hint" id="pl-hint">Glisse une tâche pour changer l'ordre de la journée · ⇧ la fait passer maintenant · clic sur un titre pour la détailler.</p>
-
-    <div class="timer-banner" id="timer-banner" hidden></div>
-
-    <section class="plan-risks" id="pl-risks" hidden></section>
-
-
-    <section id="plan-body">
-      <p class="empty">Calcul du plan…</p>
-    </section>
-
-    <section class="overflow-box" id="overflow-box" hidden>
-      <h3>Ne rentre pas dans la journée</h3>
-      <div id="overflow-list"></div>
+    <section class="plan-block plan-block-perso" data-block="perso" hidden>
+      <h2 class="plan-block-title" data-ref="title">Plan perso</h2>
+      <section class="card plan-load" aria-label="Charge perso de la journée">
+        <div class="plan-load-text">
+          <span class="plan-load-main" data-ref="load-text">—</span>
+          <span class="plan-agenda" data-ref="agenda" hidden></span>
+        </div>
+        <div class="load-row">
+          <span class="load-label" data-ref="load-label">Prévu</span>
+          <div class="load-bar"><div class="load-fill" data-ref="fill"></div></div>
+          <span class="load-value" data-ref="load-value"></span>
+        </div>
+        <div class="load-row" data-ref="real-row" hidden>
+          <span class="load-label">Temps réel</span>
+          <div class="load-bar"><div class="load-fill is-real" data-ref="real-fill"></div></div>
+          <span class="load-value" data-ref="real-value"></span>
+        </div>
+        <p class="plan-behind" data-ref="behind" hidden></p>
+      </section>
+      <section class="plan-body" data-ref="body"></section>
+      <section class="overflow-box" data-ref="overflow" hidden>
+        <h3 data-ref="overflow-title">À choisir pour aujourd'hui</h3>
+        <div data-ref="overflow-list"></div>
+      </section>
     </section>
     </div>
 
@@ -147,6 +178,10 @@
         </div>
       </div>
 
+      <label for="st-breaks">Pauses courtes</label>
+      <input type="text" id="st-breaks" placeholder="10:30-10:45, 16:00-16:15" spellcheck="false">
+      <p class="plan-hint">Retirées du temps de travail, comme la pause déjeuner.</p>
+
       <div class="modal-row">
         <div>
           <label for="st-buffer">Marge sur les estimations (%)</label>
@@ -168,5 +203,6 @@
 
 {% block scripts %}
   <script src="{{ url_for('static', filename='js/task_detail.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/event_state.js') }}"></script>
   <script src="{{ url_for('static', filename='js/plan.js') }}"></script>
 {% endblock %}
