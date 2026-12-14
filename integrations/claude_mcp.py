@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "nomaia"
-SERVER_VERSION = "1.9.0"
+SERVER_VERSION = "1.10.0"
 
 # Versions du protocole comprises. Celle demandee par le client est reprise si
 # elle figure ici, sinon la plus recente est proposee.
@@ -43,9 +43,12 @@ Quand cette session fait un VRAI travail (code ecrit ou corrige, analyse livree,
 2. Aux etapes cles, note l'avancement (nomaia_update_task : progress_pct et une phrase). Si la tache se bloque, attend le client, ou change d'echeance, de priorite, de projet ou d'etape du projet, renseigne-le aussi avec nomaia_update_task (nomaia_list_phases donne les etapes). Quand une etape du projet est atteinte ou finie, mets-la a jour (nomaia_update_phase) : terminer une etape termine aussi les precedentes.
 4. Un bug remonte par le client est une tache kind=anomaly (gravite, module) ; un fichier ou un PV attendu du client est une tache kind=deliverable. Une decision actee, un changement de perimetre ou une dependance va au registre du projet (nomaia_add_record).
 5. Interlocuteurs : une demande faite par un client ou un collegue est une tache pour lui (person = son nom) ; ce que l'utilisateur attend de quelqu'un (fichier, validation, acces, reponse) est une attente (nomaia_add_waiting), suivie par les relances ; une attente satisfaite se clot (nomaia_resolve_waiting). Un contact nouveau ou une coordonnee apprise en cours de travail va dans sa fiche (nomaia_save_person).
+6. Point d'avancement d'un projet (mail de suivi, flash report, compte rendu de comite) : lis la fiche (nomaia_get_project), puis reporte-le dans NOMAIA : meteo, point d'attention et mise en production visee (nomaia_update_project), etapes (nomaia_update_phase), actions a faire de notre cote (taches) ou du cote client (side=client), elements attendus du client (nomaia_add_waiting), decisions (nomaia_add_record).
 {time_rule}
 
 Notes de la base de connaissances et comptes rendus : cree-les ou modifie-les (nomaia_create_note, nomaia_update_note, nomaia_create_minutes, nomaia_update_minutes) SEULEMENT quand l'utilisateur le demande. Avant d'en creer un, cherche s'il existe deja (nomaia_search) et complete-le plutot que d'ouvrir un doublon.
+
+Agenda (nomaia_create_event, nomaia_cancel_event, conges) et suppressions (nomaia_delete_task, nomaia_merge_tasks, nomaia_delete_day_off, element de compte rendu) : SEULEMENT a la demande explicite de l'utilisateur.
 
 Ne cree PAS de tache pour une simple question, une explication ou une exploration sans livrable. Ne cree un projet (nomaia_create_project) que si l'utilisateur le demande, ou si aucun projet existant (nomaia_list_projects) ne correspond au travail en cours. Si l'utilisateur demande ses taches, utilise nomaia_list_tasks. Si NOMAIA est injoignable, poursuis le travail sans bloquer et signale-le une seule fois."""
 
@@ -489,6 +492,281 @@ TOOLS = [
             "required": ["minutes_id"],
         },
     },
+    {
+        "name": "nomaia_update_minutes_item",
+        "description": (
+            "Corrige un element d'un compte rendu (type, texte, responsable, echeance) ; delete=true"
+            " le supprime (irreversible : seulement a la demande de l'utilisateur). Identifiants : nomaia_get_minutes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "integer"},
+                "type": {"type": "string", "enum": ["decision", "action", "request"]},
+                "text": {"type": "string"},
+                "owner": {"type": "string", "description": "responsable"},
+                "due": {"type": "string", "description": "AAAA-MM-JJ"},
+                "delete": {"type": "boolean"},
+            },
+            "required": ["item_id"],
+        },
+    },
+    {
+        "name": "nomaia_convert_minutes_item",
+        "description": (
+            "Donne suite a un element de compte rendu : une action ou une demande du client devient une"
+            " tache du projet (echeance reprise), une decision s'inscrit au registre du projet. Une seule fois par element."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"item_id": {"type": "integer"}},
+            "required": ["item_id"],
+        },
+    },
+    {
+        "name": "nomaia_get_project",
+        "description": (
+            "Fiche d'un projet : meteo et son commentaire, mise en production visee, echeance, client,"
+            " chef de projet, avancement global, etape en cours, dernier et prochain jalon, compteurs"
+            " (bloquees, cote client, anomalies, livrables) et registre recent."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project": {"type": "string", "description": "nom exact du projet"}},
+            "required": ["project"],
+        },
+    },
+    {
+        "name": "nomaia_update_project",
+        "description": (
+            "Met a jour le cadrage d'un projet, par exemple apres un point d'avancement ou un flash report :"
+            " meteo, commentaire de meteo (point d'attention), mise en production visee, echeance, statut,"
+            " client, chef de projet. note ajoute une ligne au journal du projet. Un champ omis reste"
+            " inchange ; une chaine vide l'efface. L'avancement suit les etapes (nomaia_update_phase)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "nom exact du projet"},
+                "new_name": {"type": "string"},
+                "status": {"type": "string", "enum": ["active", "paused", "done"]},
+                "weather": {
+                    "type": "string", "enum": ["stormy", "rainy", "cloudy", "fair", "sunny", ""],
+                    "description": "orage, pluie, nuageux, eclaircies, soleil",
+                },
+                "weather_note": {"type": "string", "description": "raison de la meteo, 1000 caracteres max"},
+                "go_live": {"type": "string", "description": "mise en production visee AAAA-MM-JJ"},
+                "deadline": {"type": "string", "description": "AAAA-MM-JJ"},
+                "client": {"type": "string"},
+                "odoo_version": {"type": "string", "description": "ex. 18.0"},
+                "manager": {"type": "string", "description": "nom d'un contact existant (chef de projet)"},
+                "note": {"type": "string", "description": "ligne ajoutee au journal du projet"},
+            },
+            "required": ["project"],
+        },
+    },
+    {
+        "name": "nomaia_get_person",
+        "description": "Fiche d'un contact : coordonnees, notes, ce que je lui dois (taches) et ce qu'il me doit (attentes).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "nom, alias ou nom partiel unique"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "nomaia_update_waiting",
+        "description": "Corrige le sujet ou la date esperee d'une attente (due vide efface la date). Pour la clore : nomaia_resolve_waiting.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "waiting_id": {"type": "integer"},
+                "subject": {"type": "string"},
+                "due": {"type": "string", "description": "AAAA-MM-JJ"},
+            },
+            "required": ["waiting_id"],
+        },
+    },
+    {
+        "name": "nomaia_get_plan",
+        "description": (
+            "Plan d'une journee de l'utilisateur : creneaux places (tache, debut, fin), capacite, charge"
+            " et taches qui ne tiennent pas. Repond a « qu'est-ce que j'ai aujourd'hui ? »."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"date": {"type": "string", "description": "AAAA-MM-JJ, defaut aujourd'hui"}},
+        },
+    },
+    {
+        "name": "nomaia_list_events",
+        "description": (
+            "Evenements de l'agenda d'une periode (reunions, creneaux bloques, absences ; repetitions"
+            " developpees) et jours non travailles. read_only = importe d'un agenda externe."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "premier jour AAAA-MM-JJ, defaut aujourd'hui"},
+                "days": {"type": "integer", "minimum": 1, "maximum": 31, "description": "defaut 1"},
+            },
+        },
+    },
+    {
+        "name": "nomaia_find_free_slots",
+        "description": "Creneaux libres d'une journee, agenda deduit. Repond a « quand suis-je libre jeudi ? ».",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "AAAA-MM-JJ, defaut aujourd'hui"},
+                "min_minutes": {"type": "integer", "minimum": 5, "description": "duree minimale d'un creneau, defaut 30"},
+            },
+        },
+    },
+    {
+        "name": "nomaia_get_risks",
+        "description": "Echeances que le temps libre restant ne permet plus de tenir (reunions, conges et week-ends deduits).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "nomaia_create_event",
+        "description": (
+            "Cree un evenement d'agenda : reunion, creneau bloque (focus) ou absence. Seulement a la"
+            " demande de l'utilisateur. Fin par ends_at ou duration_min."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "starts_at": {"type": "string", "description": "AAAA-MM-JJ HH:MM"},
+                "ends_at": {"type": "string", "description": "AAAA-MM-JJ HH:MM ou HH:MM le meme jour"},
+                "duration_min": {"type": "integer", "minimum": 1},
+                "kind": {"type": "string", "enum": ["meeting", "focus", "absence"], "description": "defaut meeting"},
+                "location": {"type": "string"},
+                "project": {"type": "string", "description": "nom exact du projet"},
+                "repeat": {"type": "string", "enum": ["none", "daily", "weekly"]},
+                "repeat_until": {"type": "string", "description": "AAAA-MM-JJ"},
+                "notes": {"type": "string"},
+            },
+            "required": ["title", "starts_at"],
+        },
+    },
+    {
+        "name": "nomaia_cancel_event",
+        "description": (
+            "Annule un evenement d'agenda (irreversible : seulement a la demande de l'utilisateur)."
+            " Pour un evenement repetitif, day=AAAA-MM-JJ annule une occurrence, day='all' la serie."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "integer"},
+                "day": {"type": "string", "description": "AAAA-MM-JJ ou 'all'"},
+            },
+            "required": ["event_id"],
+        },
+    },
+    {
+        "name": "nomaia_list_days_off",
+        "description": "Conges et feries qui touchent une periode (identifiants pour nomaia_delete_day_off).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "premier jour AAAA-MM-JJ, defaut aujourd'hui"},
+                "days": {"type": "integer", "minimum": 1, "maximum": 366, "description": "defaut 31"},
+            },
+        },
+    },
+    {
+        "name": "nomaia_create_day_off",
+        "description": "Pose un conge ou un ferie (journees entieres : rien n'est planifie ces jours-la). Seulement a la demande de l'utilisateur.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "motif"},
+                "start_day": {"type": "string", "description": "AAAA-MM-JJ"},
+                "end_day": {"type": "string", "description": "dernier jour inclus, defaut start_day"},
+                "kind": {"type": "string", "enum": ["leave", "holiday"], "description": "defaut leave"},
+            },
+            "required": ["title", "start_day"],
+        },
+    },
+    {
+        "name": "nomaia_delete_day_off",
+        "description": "Supprime un conge ou un ferie (irreversible : seulement a la demande de l'utilisateur).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"day_off_id": {"type": "integer"}},
+            "required": ["day_off_id"],
+        },
+    },
+    {
+        "name": "nomaia_postpone_task",
+        "description": "Decale l'echeance d'une tache : nouvelle date (deadline) ou nombre de jours (days, depuis l'echeance actuelle).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "integer"},
+                "deadline": {"type": "string", "description": "AAAA-MM-JJ"},
+                "days": {"type": "integer"},
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
+        "name": "nomaia_pin_task",
+        "description": (
+            "Place une tache dans le plan d'un jour : position=now en tete, end a la suite des"
+            " epinglees, none la rend au classement automatique."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "integer"},
+                "position": {"type": "string", "enum": ["now", "end", "none"], "description": "defaut now"},
+                "day": {"type": "string", "description": "AAAA-MM-JJ, defaut aujourd'hui"},
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
+        "name": "nomaia_find_duplicates",
+        "description": "Repere les taches ouvertes qui se recouvrent (mots des titres), sans rien fusionner.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "nom exact du projet"},
+                "threshold": {"type": "number", "minimum": 0, "maximum": 1, "description": "proportion de mots communs, defaut 0.6"},
+            },
+        },
+    },
+    {
+        "name": "nomaia_merge_tasks",
+        "description": (
+            "Fusionne des doublons dans la tache conservee : temps, journal et attentes suivent, les"
+            " absorbees sont supprimees. Seulement apres accord de l'utilisateur."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "keep_id": {"type": "integer"},
+                "merge_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
+            },
+            "required": ["keep_id", "merge_ids"],
+        },
+    },
+    {
+        "name": "nomaia_delete_task",
+        "description": (
+            "Supprime definitivement une tache et son temps chronometre (irreversible : seulement a la"
+            " demande explicite de l'utilisateur). Pour un doublon, preferer nomaia_merge_tasks."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "integer"}},
+            "required": ["task_id"],
+        },
+    },
 ]
 
 
@@ -600,6 +878,54 @@ def run_tool(name, arguments):
     if name == "nomaia_update_minutes":
         minutes_id = int(args.pop("minutes_id"))
         return call_nomaia("PATCH", f"/minutes/{minutes_id}", payload=args)
+    if name == "nomaia_update_minutes_item":
+        item_id = int(args.pop("item_id"))
+        return call_nomaia("PATCH", f"/minutes/items/{item_id}", payload=args)
+    if name == "nomaia_convert_minutes_item":
+        return call_nomaia("POST", f"/minutes/items/{int(args['item_id'])}/convert", payload={})
+    if name == "nomaia_get_project":
+        return call_nomaia("GET", "/projects/detail", query={"project": args.get("project")})
+    if name == "nomaia_update_project":
+        return call_nomaia("POST", "/projects/update", payload=args)
+    if name == "nomaia_get_person":
+        return call_nomaia("GET", "/people/detail", query={"name": args.get("name")})
+    if name == "nomaia_update_waiting":
+        waiting_id = int(args.pop("waiting_id"))
+        return call_nomaia("PATCH", f"/waiting/{waiting_id}", payload=args)
+    if name == "nomaia_get_plan":
+        return call_nomaia("GET", "/plan", query={"date": args.get("date")})
+    if name == "nomaia_list_events":
+        return call_nomaia("GET", "/events", query={"date": args.get("date"), "days": args.get("days")})
+    if name == "nomaia_find_free_slots":
+        return call_nomaia("GET", "/free-slots", query={"date": args.get("date"), "min_minutes": args.get("min_minutes")})
+    if name == "nomaia_get_risks":
+        return call_nomaia("GET", "/risks")
+    if name == "nomaia_create_event":
+        return call_nomaia("POST", "/events", payload=args)
+    if name == "nomaia_cancel_event":
+        event_id = int(args.pop("event_id"))
+        return call_nomaia("POST", f"/events/{event_id}/cancel", payload=args)
+    if name == "nomaia_list_days_off":
+        return call_nomaia("GET", "/days-off", query={"date": args.get("date"), "days": args.get("days")})
+    if name == "nomaia_create_day_off":
+        return call_nomaia("POST", "/days-off", payload=args)
+    if name == "nomaia_delete_day_off":
+        return call_nomaia("DELETE", f"/days-off/{int(args['day_off_id'])}")
+    if name == "nomaia_postpone_task":
+        task_id = int(args.pop("task_id"))
+        return call_nomaia("POST", f"/tasks/{task_id}/postpone", payload=args)
+    if name == "nomaia_pin_task":
+        task_id = int(args.pop("task_id"))
+        return call_nomaia("POST", f"/tasks/{task_id}/pin", payload=args)
+    if name == "nomaia_find_duplicates":
+        return call_nomaia("GET", "/tasks/duplicates", query={
+            "project": args.get("project"), "threshold": args.get("threshold"),
+        })
+    if name == "nomaia_merge_tasks":
+        keep_id = int(args.pop("keep_id"))
+        return call_nomaia("POST", f"/tasks/{keep_id}/merge", payload=args)
+    if name == "nomaia_delete_task":
+        return call_nomaia("DELETE", f"/tasks/{int(args['task_id'])}")
     raise KeyError(name)
 
 

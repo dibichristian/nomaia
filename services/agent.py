@@ -16,6 +16,8 @@ from flask import g, has_app_context
 
 from models import get_db, journal, knowledge, setting
 from models import minutes as minutes_model
+from models import day_off as day_off_model
+from models import event as event_model
 from models import person as person_model
 from models import phase as phase_model
 from models import project as project_model
@@ -29,6 +31,7 @@ from models.task import VALID_KIND, VALID_SEVERITY, VALID_SIDE, ValidationError
 from services import minutes as minutes_service
 from services import progress_report as report_service
 from services import project_board, project_register, secrets_guard
+from services import tools as tools_service
 from services.secrets_guard import SecretDetected
 
 SOURCE = "claude"
@@ -1176,13 +1179,308 @@ def add_waiting(person, subject, due=None, task_id=None, project=None):
     return {"waiting": _waiting_brief(attente), "created": True}
 
 
+def _waiting_or_error(waiting_id):
+    """Retourne l'attente, ou leve une AgentError lisible (autre espace = absente)."""
+    attente = person_model.get_waiting(_record_id(waiting_id, "waiting_id"))
+    if attente is None or not space_model.visible(attente.get("space"), _space()):
+        raise AgentError(f"Attente {waiting_id} introuvable : nomaia_list_waiting donne les identifiants.")
+    return attente
+
+
 def resolve_waiting(waiting_id, status="received"):
     """Clot une attente : recue (received) ou abandonnee (dropped)."""
-    attente = person_model.get_waiting(_record_id(waiting_id, "waiting_id"))
-    if attente is None:
-        raise AgentError(f"Attente {waiting_id} introuvable : nomaia_list_waiting donne les identifiants.")
+    attente = _waiting_or_error(waiting_id)
     statut = _waiting_status(status or "received")
     if statut == "open":
         raise AgentError("status attendu : received ou dropped.")
     attente = person_model.update_waiting(attente["id"], {"status": statut})
     return {"waiting": _waiting_brief(attente)}
+
+
+# ---------------------------------------------------------------- Plan, agenda, projets
+#
+# Ces operations reprennent les outils de l'assistant integre (services/tools.py)
+# pour ne pas dupliquer leurs regles. Ces outils ne connaissent pas la cle des
+# sessions : chaque identifiant recu est d'abord controle ici, un element de
+# l'autre espace etant traite comme absent.
+
+PROJECT_TEXT_FIELDS = ("deadline", "go_live", "client", "odoo_version", "weather_note")
+
+# Registre relu dans la fiche projet : les plus recentes suffisent a une session.
+PROJECT_REGISTER_SHOWN = 10
+
+
+def _text(value, field):
+    """Chaine fournie, None si absente ; AgentError si ce n'est pas une chaine."""
+    if value is None or isinstance(value, str):
+        return value
+    raise AgentError(f"{field} attendu sous forme de texte.")
+
+
+def _run_tool(name, **args):
+    """Execute un outil de l'assistant integre ; son refus devient une AgentError.
+
+    Les arguments None sont omis : l'outil applique alors ses valeurs par defaut.
+    """
+    resultat = tools_service.execute(name, {key: value for key, value in args.items() if value is not None})
+    if not resultat["ok"]:
+        raise AgentError(resultat["error"])
+    return resultat["data"]
+
+
+def get_plan(day=None):
+    """Plan d'une journee dans l'espace de la cle : creneaux places et reste a caser."""
+    return _run_tool("get_plan", date=day)
+
+
+def list_events(day=None, days=None):
+    """Evenements d'agenda d'une periode (repetitions developpees) et jours non travailles."""
+    return _run_tool("list_events", date=day, days=days)
+
+
+def find_free_slots(day=None, min_minutes=None):
+    """Trous libres d'une journee, agenda deduit."""
+    return _run_tool("find_free_slots", date=day, min_minutes=min_minutes)
+
+
+def list_days_off(day=None, days=None):
+    """Conges et feries qui touchent une periode."""
+    return _run_tool("list_days_off", date=day, days=days)
+
+
+def get_risks():
+    """Echeances que le temps libre restant ne permet plus de tenir."""
+    return _run_tool("get_risks")
+
+
+def postpone_task(task_id, deadline=None, days=None):
+    """Decale l'echeance d'une tache : date fixe ou nombre de jours."""
+    task = _task_or_error(task_id)
+    return _run_tool("postpone_task", task_id=task["id"], deadline=deadline, days=days)
+
+
+def pin_task(task_id, position=None, day=None):
+    """Epingle une tache dans le plan d'un jour ('now', 'end') ou la rend au classement ('none')."""
+    task = _task_or_error(task_id)
+    return _run_tool("pin_task", task_id=task["id"], position=position, day=day)
+
+
+def find_duplicates(project=None, threshold=None):
+    """Groupes de taches ouvertes qui se recouvrent, sans rien fusionner."""
+    if project:
+        _project_id(project)  # projet de l'autre espace ou inconnu : refuse ici, message des sessions
+    return _run_tool("find_duplicates", project=project, threshold=threshold)
+
+
+def merge_tasks(keep_id, merge_ids):
+    """Fusionne des doublons dans la tache conservee (temps, journal et attentes suivent)."""
+    if not isinstance(merge_ids, list) or not merge_ids:
+        raise AgentError("merge_ids attendu : liste des taches absorbees.")
+    gardee = _task_or_error(keep_id)
+    absorbees = [_task_or_error(identifiant)["id"] for identifiant in merge_ids]
+    return _run_tool("merge_tasks", keep_id=gardee["id"], merge_ids=absorbees)
+
+
+def delete_task(task_id):
+    """Supprime definitivement une tache (son temps chronometre part avec elle)."""
+    task = _task_or_error(task_id)
+    return _run_tool("delete_task", task_id=task["id"])
+
+
+def _project_or_error(project):
+    """Projet designe par son nom, ou AgentError s'il est absent ou inconnu."""
+    if not (project or "").strip():
+        raise AgentError("project obligatoire : nom exact du projet (list_projects).")
+    return project_model.get_project(_project_id(project))
+
+
+def _project_view(projet):
+    """Fiche projet : cadrage, pilotage par etapes et registre recent."""
+    manager = person_model.get_person(projet["manager_id"]) if projet.get("manager_id") else None
+    pilotage = project_board.phase_pilot(projet["id"])
+    return {
+        "id": projet["id"],
+        "name": projet["name"],
+        "status": projet["status"],
+        "deadline": projet.get("deadline"),
+        "go_live": projet.get("go_live"),
+        "weather": projet.get("weather"),
+        "weather_note": projet.get("weather_note"),
+        "client": projet.get("client"),
+        "odoo_version": projet.get("odoo_version"),
+        "manager": manager["name"] if manager else None,
+        "progress_pct": pilotage["phase_progress"],
+        "current_phase": pilotage["current_phase"],
+        "last_milestone": pilotage["last_milestone"],
+        "next_milestone": pilotage["next_milestone"],
+        "task_states": pilotage["task_states"],
+        "blocked_count": pilotage["blocked_count"],
+        "waiting_client": pilotage["waiting_client"],
+        "anomalies": pilotage["anomalies"],
+        "deliverables": pilotage["deliverables"],
+        "register": [
+            {key: entree.get(key) for key in ("id", "kind", "content", "created_at", "task_status")}
+            for entree in journal.list_register(projet["id"], limit=PROJECT_REGISTER_SHOWN)
+        ],
+    }
+
+
+def get_project(project):
+    """Fiche d'un projet : meteo, dates cles, chef de projet, avancement, jalons, registre."""
+    return _project_view(_project_or_error(project))
+
+
+def update_project(project, data):
+    """Met a jour le cadrage d'un projet ; un champ omis reste inchange, une chaine vide l'efface.
+
+    :param project: nom exact du projet
+    :param data: new_name, status, deadline, go_live, weather, weather_note, client,
+        odoo_version, manager (nom d'un contact), note (ligne ajoutee au journal du projet)
+    :return: fiche du projet a jour
+    """
+    projet = _project_or_error(project)
+    texts = {key: _text(data.get(key), key) for key in (*PROJECT_TEXT_FIELDS, "new_name", "manager", "note")}
+    values = {key: texts[key] for key in PROJECT_TEXT_FIELDS if texts[key] is not None}
+    for key in ("deadline", "go_live"):
+        if values.get(key):
+            _report_date(values[key], key)
+    if texts["new_name"] is not None:
+        values["name"] = texts["new_name"]
+    if data.get("status"):
+        values["status"] = _choice(data["status"], project_model.VALID_STATUS, "status")
+    if data.get("weather") is not None:
+        values["weather"] = _choice(data["weather"], project_model.VALID_WEATHER, "weather") or None
+    if texts["manager"] is not None:
+        if texts["manager"].strip():
+            chef = _find_person(texts["manager"])
+            if chef is None:
+                raise AgentError(f"Contact '{texts['manager']}' inconnu : nomaia_save_person le cree d'abord.")
+            values["manager_id"] = chef["id"]
+        else:
+            values["manager_id"] = None
+    note = (texts["note"] or "").strip()
+    if not (values or note):
+        raise AgentError("Rien a modifier : fournir au moins un champ (weather, go_live, status, note...).")
+    # Tout est controle avant la premiere ecriture : une note refusee (secret)
+    # ne doit pas laisser le cadrage modifie derriere une reponse en erreur.
+    _check_secrets({key: value for key, value in (("weather_note", values.get("weather_note")),
+                                                   ("client", values.get("client")), ("note", note)) if value})
+    try:
+        if values:
+            project_model.update_project(projet["id"], values)
+        if note:
+            journal.add_entry(note, project_id=projet["id"], source=SOURCE)
+    except (project_model.ProjectError, JournalError) as error:
+        raise AgentError(str(error))
+    return _project_view(project_model.get_project(projet["id"]))
+
+
+def get_person(name):
+    """Fiche d'un contact : coordonnees, ce que je lui dois et ce qu'il me doit."""
+    personne = _find_person(name)
+    if personne is None:
+        raise AgentError(f"Contact '{name}' inconnu : nomaia_list_people donne les noms.")
+    espace = _space()
+    dues = []
+    for tache in person_model.owed_tasks(personne["id"]):
+        complete = task_model.get_task(tache["id"])
+        if complete is not None and (espace is None or complete.get("space") == espace):
+            dues.append(tache)
+    personne = next((p for p in person_model.list_people() if p["id"] == personne["id"]), personne)
+    return {
+        "person": {**_person_brief(personne), "notes": personne.get("notes")},
+        "i_owe": [
+            {key: tache.get(key) for key in ("id", "title", "priority", "deadline", "project_name")}
+            for tache in dues
+        ],
+        "they_owe": [
+            _waiting_brief(attente)
+            for attente in person_model.list_waiting(status="open", person_id=personne["id"])
+        ],
+    }
+
+
+def update_waiting(waiting_id, subject=None, due=None):
+    """Corrige le sujet ou la date esperee d'une attente ; due vide efface la date."""
+    attente = _waiting_or_error(waiting_id)
+    subject, due = _text(subject, "subject"), _text(due, "due")
+    return _run_tool(
+        "update_waiting", waiting_id=attente["id"], subject=subject,
+        due=None if due is None else (due.strip() or "none"),
+    )
+
+
+def _minutes_item_or_error(item_id):
+    """Element de compte rendu, controle par l'espace de son compte rendu."""
+    item = minutes_model.get_item(_record_id(item_id, "item_id"))
+    if item is None:
+        raise AgentError(f"Element {item_id} introuvable : nomaia_get_minutes donne les identifiants.")
+    _minutes_or_error(item["minutes_id"])
+    return item
+
+
+def update_minutes_item(item_id, data):
+    """Modifie un element de compte rendu (type, text, owner, due) ou le supprime (delete=true)."""
+    item = _minutes_item_or_error(item_id)
+    if data.get("delete") is True:
+        minutes_model.delete_item(item["id"])
+        return {"deleted": item["id"], "minutes": _minutes_brief(minutes_model.get(item["minutes_id"]))}
+    values = {key: data[key] for key in ITEM_FIELDS if data.get(key) is not None}
+    if not values:
+        raise AgentError("Rien a modifier : fournir type, text, owner, due, ou delete=true.")
+    _check_secrets(values)
+    try:
+        minutes_model.update_item(item["id"], values)
+    except MinutesError as error:
+        raise AgentError(str(error))
+    return {"minutes": _minutes_brief(minutes_model.get(item["minutes_id"]))}
+
+
+def convert_minutes_item(item_id):
+    """Action ou demande : cree sa tache ; decision : l'inscrit au registre du projet."""
+    item = _minutes_item_or_error(item_id)
+    try:
+        if item["type"] == "decision":
+            entree = minutes_service.item_to_register(item["id"])
+            return {"register": {key: entree.get(key) for key in ("id", "kind", "content")}}
+        return {"task": _brief(task_model.get_task(minutes_service.item_to_task(item["id"])["id"]))}
+    except (MinutesError, JournalError, ValidationError) as error:
+        raise AgentError(str(error))
+
+
+def create_event(data):
+    """Cree un evenement d'agenda (reunion, creneau bloque, absence) dans l'espace de la cle."""
+    champs = (
+        "title", "starts_at", "ends_at", "duration_min", "kind", "location",
+        "project", "repeat", "repeat_until", "notes", "start_time",
+    )
+    if data.get("project"):
+        _project_id(data["project"])
+    return _run_tool("create_event", **{key: data.get(key) for key in champs})
+
+
+def cancel_event(event_id, day=None):
+    """Annule un evenement : une occurrence (day) ou toute la serie (day='all')."""
+    try:
+        evenement = event_model.get_event(int(event_id))
+    except (TypeError, ValueError):
+        raise AgentError("Identifiant d'evenement attendu (event_id).")
+    if evenement is None or not space_model.visible(evenement.get("space"), _space()):
+        raise AgentError(f"Evenement {event_id} introuvable : nomaia_list_events donne les identifiants.")
+    if evenement.get("source_id"):
+        raise AgentError("Evenement importe d'un agenda externe : il s'annule dans cet agenda, pas dans NOMAIA.")
+    return _run_tool("cancel_event", event_id=evenement["id"], day=day)
+
+
+def create_day_off(title, start_day, end_day=None, kind=None):
+    """Pose un conge (leave) ou un ferie (holiday) : journees entieres chomees."""
+    return _run_tool("create_day_off", title=title, start_day=start_day, end_day=end_day, kind=kind)
+
+
+def delete_day_off(day_off_id):
+    """Supprime un conge ou un ferie.
+
+    Les jours de repos n'ont pas d'espace : le temps de l'utilisateur est le
+    meme cote pro et cote perso, chaque cle les voit donc tous.
+    """
+    return _run_tool("delete_day_off", day_off_id=day_off_id)

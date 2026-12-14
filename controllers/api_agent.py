@@ -22,8 +22,9 @@ def handle_agent_error(error):
 
 
 def _payload():
-    """Corps JSON de la requete, ou dictionnaire vide."""
-    return request.get_json(silent=True) or {}
+    """Corps JSON de la requete s'il forme un objet, sinon dictionnaire vide."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 @api_agent_bp.get("/tasks")
@@ -276,3 +277,130 @@ def set_report_url():
     """Retient le lien du tableau de bord publie pour un chef de projet."""
     data = _payload()
     return jsonify(agent.set_report_url(data.get("manager"), data.get("url")))
+
+
+@api_agent_bp.get("/plan")
+def get_plan():
+    """Plan d'une journee (defaut aujourd'hui) dans l'espace de la cle."""
+    return jsonify(agent.get_plan(request.args.get("date")))
+
+
+@api_agent_bp.get("/events")
+def list_events():
+    """Evenements d'agenda d'une periode."""
+    return jsonify(agent.list_events(request.args.get("date"), request.args.get("days")))
+
+
+@api_agent_bp.post("/events")
+def create_event():
+    """Cree un evenement d'agenda."""
+    return jsonify(agent.create_event(_payload())), 201
+
+
+@api_agent_bp.post("/events/<int:event_id>/cancel")
+def cancel_event(event_id):
+    """Annule une occurrence ou toute la serie (day='all')."""
+    return jsonify(agent.cancel_event(event_id, _payload().get("day")))
+
+
+@api_agent_bp.get("/free-slots")
+def find_free_slots():
+    """Trous libres d'une journee."""
+    return jsonify(agent.find_free_slots(request.args.get("date"), request.args.get("min_minutes")))
+
+
+@api_agent_bp.get("/days-off")
+def list_days_off():
+    """Conges et feries d'une periode."""
+    return jsonify(agent.list_days_off(request.args.get("date"), request.args.get("days")))
+
+
+@api_agent_bp.post("/days-off")
+def create_day_off():
+    """Pose un conge ou un ferie."""
+    data = _payload()
+    return jsonify(
+        agent.create_day_off(data.get("title"), data.get("start_day"), data.get("end_day"), data.get("kind"))
+    ), 201
+
+
+@api_agent_bp.delete("/days-off/<int:day_off_id>")
+def delete_day_off(day_off_id):
+    """Supprime un conge ou un ferie."""
+    return jsonify(agent.delete_day_off(day_off_id))
+
+
+@api_agent_bp.get("/risks")
+def get_risks():
+    """Echeances en danger."""
+    return jsonify(agent.get_risks())
+
+
+@api_agent_bp.post("/tasks/<int:task_id>/postpone")
+def postpone_task(task_id):
+    """Decale l'echeance d'une tache."""
+    data = _payload()
+    return jsonify(agent.postpone_task(task_id, deadline=data.get("deadline"), days=data.get("days")))
+
+
+@api_agent_bp.post("/tasks/<int:task_id>/pin")
+def pin_task(task_id):
+    """Epingle une tache dans le plan d'un jour, ou la rend au classement automatique."""
+    data = _payload()
+    return jsonify(agent.pin_task(task_id, position=data.get("position"), day=data.get("day")))
+
+
+@api_agent_bp.get("/tasks/duplicates")
+def find_duplicates():
+    """Taches ouvertes qui se recouvrent."""
+    return jsonify(agent.find_duplicates(request.args.get("project"), request.args.get("threshold")))
+
+
+@api_agent_bp.post("/tasks/<int:task_id>/merge")
+def merge_tasks(task_id):
+    """Absorbe des doublons (merge_ids) dans cette tache."""
+    return jsonify(agent.merge_tasks(task_id, _payload().get("merge_ids")))
+
+
+@api_agent_bp.delete("/tasks/<int:task_id>")
+def delete_task(task_id):
+    """Supprime definitivement une tache."""
+    return jsonify(agent.delete_task(task_id))
+
+
+@api_agent_bp.get("/projects/detail")
+def get_project():
+    """Fiche d'un projet designe par son nom."""
+    return jsonify(agent.get_project(request.args.get("project")))
+
+
+@api_agent_bp.post("/projects/update")
+def update_project():
+    """Cadrage d'un projet : meteo, dates cles, statut, chef de projet, note au journal."""
+    data = _payload()
+    return jsonify(agent.update_project(data.get("project"), data))
+
+
+@api_agent_bp.get("/people/detail")
+def get_person():
+    """Fiche d'un contact designe par son nom."""
+    return jsonify(agent.get_person(request.args.get("name")))
+
+
+@api_agent_bp.patch("/waiting/<int:waiting_id>")
+def update_waiting(waiting_id):
+    """Corrige le sujet ou la date esperee d'une attente."""
+    data = _payload()
+    return jsonify(agent.update_waiting(waiting_id, subject=data.get("subject"), due=data.get("due")))
+
+
+@api_agent_bp.patch("/minutes/items/<int:item_id>")
+def update_minutes_item(item_id):
+    """Modifie ou supprime (delete=true) un element de compte rendu."""
+    return jsonify(agent.update_minutes_item(item_id, _payload()))
+
+
+@api_agent_bp.post("/minutes/items/<int:item_id>/convert")
+def convert_minutes_item(item_id):
+    """Action ou demande en tache, decision au registre."""
+    return jsonify(agent.convert_minutes_item(item_id)), 201
